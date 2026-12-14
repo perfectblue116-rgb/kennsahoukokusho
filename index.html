@@ -74,7 +74,8 @@ input::placeholder{color:transparent}input[type=date]{display:none}
 <button onclick="popupPDF()">図面PDF（ポップアップ付）</button>
 <button onclick="saveJSON()">JSON保存</button>
 <button onclick="file.click()">JSON読込</button>
-<button onclick="if(confirm('入力内容をすべて消して新規作成しますか？')){S={...blank(),plans:S.plans,parts:S.parts};render()}">新規</button>
+<button onclick="openSites()">現場一覧</button>
+<button onclick="newSite()">新規現場（全リセット）</button>
 <input id="file" type="file" accept=".json" hidden>
 </div>
 <div id="status"></div>
@@ -114,9 +115,24 @@ const TYPES=['中間','社内','設計監理者','施主','消防','建築'];
 const KEY='kensa-report-v1';
 const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
 const blank=()=>({type:'建築',site:'',date:today(),author:'',att:['','','',''],ok:[false,false,false],rows:[],parts:[],plans:[]});
-let S=blank();
-try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&Array.isArray(d.rows))S={...blank(),...d}}catch(e){}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+/* 現場ごとに保存：一覧(IDX)と、現場ごとのデータ(SK+id) */
+const IDX='kensa-sites-v2',SK='kensa-site-';
+let S=blank(),SITES={cur:'',list:[]};
+const newId=()=>'s'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+const siteLabel=()=>S.site||'（現場名未入力）';
+function saveIdx(){try{localStorage.setItem(IDX,JSON.stringify(SITES))}catch(e){}}
+function load(id){try{const d=JSON.parse(localStorage.getItem(SK+id));if(d&&Array.isArray(d.rows))return{...blank(),...d}}catch(e){}return blank()}
+try{const x=JSON.parse(localStorage.getItem(IDX));if(x&&Array.isArray(x.list))SITES=x}catch(e){}
+if(!SITES.list.some(s=>s.id===SITES.cur)){
+ /* 初回：旧バージョンの保存データを最初の現場として引き継ぐ */
+ let old=null;try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&Array.isArray(d.rows))old={...blank(),...d}}catch(e){}
+ const id=newId();SITES={cur:id,list:SITES.list.filter(s=>localStorage.getItem(SK+s.id)).concat([{id,name:''}])};
+ if(SITES.list.length>1&&!old){SITES.cur=SITES.list[0].id}
+ S=old||load(SITES.cur);window.LEGACY=!!old;if(SITES.cur===id){SITES.list.find(s=>s.id===id).name=S.site}
+}else S=load(SITES.cur);
+function save(){try{localStorage.setItem(SK+SITES.cur,JSON.stringify(S));
+ const e=SITES.list.find(s=>s.id===SITES.cur);if(e)e.name=S.site;saveIdx()}catch(x){}}
+save();
 const filled=r=>r&&(r.b||r.t||r.bi||r.ti||r.co||r.due||r.done);
 const used=()=>{let n=S.rows.length;while(n&&!filled(S.rows[n-1]))n--;return n};
 const row=i=>{while(S.rows.length<=i)S.rows.push({});return S.rows[i]};
@@ -458,7 +474,7 @@ function db(mode,fn){return new Promise((ok,ng)=>{const o=indexedDB.open('kensa-
 const docs={};let images={},pid=null;
 const planOf=q=>q.d||'pdf';
 const stored=id=>db('readonly',s=>s.get(id)).catch(()=>null);
-let making=stored('pdf').then(b=>{if(b&&!S.plans.length){S.plans=[{id:'pdf',name:'図面1'}];save()}});
+let making=stored('pdf').then(b=>{if(b&&window.LEGACY&&!S.plans.length){S.plans=[{id:'pdf',name:'図面1'}];save()}});
 async function parse(buf){
  if(!window.pdfjsLib)throw 0;
  pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -700,6 +716,21 @@ async function popupPDF(id){
   setTimeout(()=>URL.revokeObjectURL(a.href),60000)
  }catch(e){console.error(e);alert('このPDFには書き込めませんでした（パスワードや編集制限がある可能性があります）')}}
 
+/* 現場の切替・新規・削除 */
+function resetView(){for(const k in docs)delete docs[k];for(const k in small)delete small[k];images={};pid=null;doc=null;shown++;$('plan').className='full';$('note').className='full';$('pad').className='';}
+function switchTo(id){save();SITES.cur=id;S=load(id);saveIdx();resetView();shut();render();scrollTo(0,0)}
+function newSite(){
+ if(!confirm('現在の現場は一覧に保存したまま、入力内容・部位・図面をすべてリセットして新しい現場を登録しますか？'))return;
+ save();const id=newId();SITES.list.push({id,name:''});SITES.cur=id;S=blank();save();resetView();shut();render();scrollTo(0,0)}
+function openSites(){const make=sheet();save();
+ SITES.list.forEach(s=>{const cur=s.id===SITES.cur,d=cur?S:load(s.id),n=d.rows.filter(filled).length;
+  const b=make('button',{className:cur?'main':'plain',textContent:(cur?'● ':'')+(d.site||'（現場名未入力）')+'　'+(d.date||'')+'　指摘'+n+'件',
+   onclick:()=>{if(cur)shut();else switchTo(s.id)}});
+  if(!cur)make('button',{textContent:'削除',onclick:async()=>{if(!confirm('「'+(d.site||'現場名未入力')+'」を完全に削除しますか？（図面も消えます）'))return;
+   for(const p of d.plans||[])try{await db('readwrite',x=>x.delete(p.id))}catch(e){}
+   try{localStorage.removeItem(SK+s.id)}catch(e){}SITES.list=SITES.list.filter(x=>x.id!==s.id);saveIdx();openSites()}})});
+ make('button',{className:'main',textContent:'＋ 新規現場（全リセット）',onclick:newSite});
+ make('button',{textContent:'閉じる',onclick:shut})}
 function saveJSON(){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,1)],{type:'application/json'}));
  a.download=['検査報告書',S.type,S.site,S.date].filter(Boolean).join('_').replace(/[\\/:*?"<>|]/g,'')+'.json';a.click();
