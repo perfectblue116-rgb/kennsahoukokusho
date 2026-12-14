@@ -417,7 +417,7 @@ const flush=all=>job=job.then(async()=>{
  }catch(e){$('msg').textContent='認識できませんでした。通信状態を確認して「反映する」を押してください'}});
 async function commit(){clearTimeout(timer);await flush(true);if(!strokes.length)$('msg').textContent='反映しました'}
 
-/* 画像読込：外部に送信せず、この端末の中で行ごとに切り抜いて貼り付ける */
+/* 画像読込：端末内で行ごとに切り抜き→筆跡化し、手書き認識（清書の通信のみ）で文字にして貼り付ける */
 async function cutImage(f){
  const url=URL.createObjectURL(f),im=new Image();im.src=url;
  try{await im.decode()}finally{URL.revokeObjectURL(url)}
@@ -480,14 +480,60 @@ async function cutImage(f){
   const oc=o.getContext('2d');oc.imageSmoothingQuality='high';oc.drawImage(a,0,0,o.width,o.height);
   return o.toDataURL('image/png')};
  const left=q=>div&&(q.x0+q.x1)/2<div;
- return lines.map(l=>({bi:crop(l.items.filter(left)),ti:crop(l.items.filter(q=>!left(q)))})).filter(r=>r.bi||r.ti)}
+ const sc=Math.min(2,55/big);
+ return lines.map(l=>{const B=l.items.filter(left),T=l.items.filter(q=>!left(q)),r={bi:crop(B),ti:crop(T)};
+  Object.defineProperty(r,'_k',{value:{b:r.bi?inkOf(B,sc,l.y,W):[],t:r.ti?inkOf(T,sc,l.y,W):[]},enumerable:false});return r}).filter(r=>r.bi||r.ti)}
+/* 切り抜いた文字を細線化→筆跡（ストローク）にして、手書き認識（read）に渡せる形にする */
+function thin(q,W){
+ const w=q.x1-q.x0+3,h=q.y1-q.y0+3,a=new Uint8Array(w*h);
+ for(const i of q.px)a[((i/W|0)-q.y0+1)*w+(i%W-q.x0+1)]=1;
+ for(let ch=1,n=0;ch&&n<40;n++){ch=0;
+  for(let pass=0;pass<2;pass++){const del=[];
+   for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;if(!a[i])continue;
+    const p=[a[i-w],a[i-w+1],a[i+1],a[i+w+1],a[i+w],a[i+w-1],a[i-1],a[i-w-1]];
+    let B=0,A=0;for(let k=0;k<8;k++){B+=p[k];if(!p[k]&&p[(k+1)%8])A++}
+    if(B<2||B>6||A!==1)continue;
+    if(pass?(p[0]&&p[2]&&p[6])||(p[0]&&p[4]&&p[6]):(p[0]&&p[2]&&p[4])||(p[2]&&p[4]&&p[6]))continue;
+    del.push(i)}
+   if(del.length)ch=1;del.forEach(i=>a[i]=0)}}
+ const pts=[];for(let i=0;i<a.length;i++)if(a[i])pts.push(i);
+ const D=[-w-1,-w,-w+1,-1,1,w-1,w,w+1],vis=new Uint8Array(a.length),out=[];
+ const ends=pts.filter(i=>D.reduce((n,o)=>n+a[i+o],0)===1);
+ for(const s0 of ends.concat(pts)){if(vis[s0])continue;
+  const st=[s0];let i=s0;vis[s0]=1;
+  for(;;){let nx=-1,bd=-1e9;const pr=st.length>1?st[st.length-2]:i;
+   const px=i%w-pr%w,py=(i/w|0)-(pr/w|0);
+   for(const o of D){const j=i+o;if(!a[j]||vis[j])continue;
+    const dx=j%w-i%w,dy=(j/w|0)-(i/w|0),sc=dx*px+dy*py-(dx&&dy?.1:0);
+    if(sc>bd){bd=sc;nx=j}}
+   if(nx<0)break;vis[nx]=1;st.push(nx);i=nx}
+  if(st.length<3&&out.length&&pts.length>12)continue;
+  const sm=st.filter((_,k)=>k%3===0||k===st.length-1);
+  out.push(sm.map(i=>[i%w+q.x0-1,(i/w|0)+q.y0-1]))}
+ return out}
+function inkOf(items,sc,ym,W){let t=0;const L=[];
+ for(const q of items.slice().sort((p,r)=>p.x0-r.x0))for(const s of thin(q,W)){
+  L.push(s.map(p=>[Math.round(p[0]*sc),Math.round((p[1]-ym)*sc+50),t+=12]));t+=150}
+ return L}
+async function recog(k){if(!k||!k.length)return'';
+ const xs=k.flat().map(p=>p[0]);
+ return(await read(k,Math.max(...xs)-Math.min(...xs)+40,0,100)).trim()}
 $('img').onchange=async e=>{
  const files=[...e.target.files];e.target.value='';if(!files.length)return;
- if(busy)return;busy=true;let count=0;
+ if(busy)return;busy=true;let count=0,miss=0,offline=false;
  try{for(const [n,f] of files.entries()){
    $('status').textContent=`画像を切り抜き中… ${n+1}/${files.length}`;
-   const got=await cutImage(f);S.rows.length=used();S.rows.push(...got);count+=got.length;render()}
-  $('status').textContent=count?count+'行を貼り付けました。行をタップすると文字入力・削除ができます':'文字が見つかりませんでした。明るい場所で真上から撮った画像をお使いください';
+   const got=await cutImage(f);
+   /* 手書きを文字に清書して、部位・指摘事項の欄に入れる（認識できない欄だけ画像のまま残す） */
+   for(const [m,r] of got.entries()){
+    if(offline)break;
+    $('status').textContent=`清書中… ${n+1}/${files.length}枚目 ${m+1}/${got.length}行`;
+    try{const b=await recog(r._k.b),t=await recog(r._k.t);if(b)r.b=b;if(t)r.t=t;if((r.bi&&!b)||(r.ti&&!t))miss++}
+    catch(e){offline=true}}
+   S.rows.length=used();S.rows.push(...got);count+=got.length;render()}
+  $('status').textContent=!count?'文字が見つかりませんでした。明るい場所で真上から撮った画像をお使いください'
+   :offline?count+'行を貼り付けましたが、通信できず清書できませんでした（画像のまま）。通信状態を確認して再度読み込むか、行をタップして文字入力してください'
+   :count+'行を清書して貼り付けました'+(miss?'（'+miss+'欄は認識できず画像のまま。タップで修正できます）':'。行をタップすると修正・削除ができます');
  }catch(err){$('status').textContent=`読み込めませんでした。${count}行は追加済みです`}
  busy=false};
 /* 貼り付けた行の確認：画像を見ながら文字に直せる（文字が空欄なら画像のまま印字） */
