@@ -41,7 +41,7 @@ input::placeholder{color:transparent}input[type=date]{display:none}
 #plan{z-index:8}#note{z-index:12;align-items:center;gap:8px;padding:calc(10px + env(safe-area-inset-top)) 10px;overflow:auto}
 #plan .row{max-width:none;padding:calc(8px + env(safe-area-inset-top)) 8px 8px;background:#fff}
 #plan button:not(.main){background:#e4eaee}
-#planwrap{flex:1;overflow:auto}#stage{position:relative;margin:auto;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+#planwrap{flex:1;overflow:auto}#planwrap,#planwrap *{touch-action:none!important}#stage{position:relative;margin:auto;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 #stage canvas{position:static;width:100%;height:auto;border:0;touch-action:pan-x pan-y;display:block}
 .pin{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;border:2px solid #fff;color:#fff;font:bold 13px/22px sans-serif;text-align:center}
 #note textarea,#nb{font:inherit;font-size:18px;width:100%;max-width:600px;padding:10px;flex:none}
@@ -434,10 +434,11 @@ async function show(){
  o.width=v.width;o.height=v.height;$('stage').style.width=w+'px';
  if(c.dataset.p!=n){c.width=o.width;c.height=o.height;c.dataset.p=n}
  task=page.render({canvasContext:o.getContext('2d'),viewport:v});
- $('pno').textContent=n+' / '+doc.numPages;pins();
+ zoomLabel();pins();
  try{await task.promise}catch(e){return}
  if(seq!==shown)return;
- c.width=o.width;c.height=o.height;c.getContext('2d').drawImage(o,0,0)}
+ c.width=o.width;c.height=o.height;c.getContext('2d').drawImage(o,0,0);o.width=o.height=0}
+const zoomLabel=()=>$('pno').textContent=pg+' / '+doc.numPages+'　'+Math.round(mag*100)+'%';
 /* ピンチ：指の間の位置を固定したまま拡大縮小し、指を離したら鮮明に描き直す */
 const wrapBox=$('planwrap');let zoomFrom=null,redraw=0;
 function zoomStart(x,y){const r=$('stage').getBoundingClientRect();return{mag,fx:(x-r.left)/r.width,fy:(y-r.top)/r.height}}
@@ -445,14 +446,22 @@ function zoomTo(z,m,x,y){
  if(!doc)return;
  mag=Math.max(1,Math.min(5,m));$('stage').style.width=(wrapBox.clientWidth||800)*mag+'px';
  const r=$('stage').getBoundingClientRect();
- wrapBox.scrollLeft+=r.left+z.fx*r.width-x;wrapBox.scrollTop+=r.top+z.fy*r.height-y}
-const pair=e=>{const[a,b]=e.touches;return{d:Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)||1,x:(a.clientX+b.clientX)/2,y:(a.clientY+b.clientY)/2}};
-wrapBox.addEventListener('touchstart',e=>{if(!doc||e.touches.length<2)return;
- e.preventDefault();drop();$('pins').querySelector('.tip')?.remove();
- const p=pair(e);zoomFrom={...zoomStart(p.x,p.y),d:p.d}},{passive:false});
-wrapBox.addEventListener('touchmove',e=>{if(!zoomFrom||e.touches.length<2)return;
- e.preventDefault();const p=pair(e);zoomTo(zoomFrom,zoomFrom.mag*p.d/zoomFrom.d,p.x,p.y)},{passive:false});
-['touchend','touchcancel'].forEach(t=>wrapBox.addEventListener(t,e=>{if(zoomFrom&&e.touches.length<2){zoomFrom=null;show()}}));
+ wrapBox.scrollLeft+=r.left+z.fx*r.width-x;wrapBox.scrollTop+=r.top+z.fy*r.height-y;zoomLabel()}
+/* 1本指で移動、2本指でピンチ。ブラウザ任せにせず指の位置から計算する */
+const pts=new Map();
+const pair=()=>{const[a,b]=[...pts.values()];return{d:Math.hypot(a.x-b.x,a.y-b.y)||1,x:(a.x+b.x)/2,y:(a.y+b.y)/2}};
+wrapBox.addEventListener('pointerdown',e=>{if(!doc||e.button>0)return;
+ if(e.isPrimary){pts.clear();zoomFrom=null}
+ pts.set(e.pointerId,{x:e.clientX,y:e.clientY,x0:e.clientX,y0:e.clientY,pan:false});
+ if(pts.size===2){drop();$('pins').querySelector('.tip')?.remove();const p=pair();zoomFrom={...zoomStart(p.x,p.y),d:p.d};pts.forEach(q=>q.pan=true)}},true);
+addEventListener('pointermove',e=>{const q=pts.get(e.pointerId);if(!q)return;
+ const dx=e.clientX-q.x,dy=e.clientY-q.y;q.x=e.clientX;q.y=e.clientY;
+ if(zoomFrom){if(pts.size>1){const p=pair();zoomTo(zoomFrom,zoomFrom.mag*p.d/zoomFrom.d,p.x,p.y)}return}
+ if(!q.pan&&Math.hypot(q.x-q.x0,q.y-q.y0)>8){q.pan=true;drop()}
+ if(q.pan){wrapBox.scrollLeft-=dx;wrapBox.scrollTop-=dy}});
+['pointerup','pointercancel'].forEach(t=>addEventListener(t,e=>{if(!pts.delete(e.pointerId))return;
+ if(zoomFrom&&pts.size<2){zoomFrom=null;show()}},true));
+wrapBox.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
 const later2=()=>{clearTimeout(redraw);redraw=setTimeout(show,200)};
 /* PC：トラックパッドのピンチ、Ctrl＋ホイール */
 wrapBox.addEventListener('wheel',e=>{if(!e.ctrlKey||!doc)return;e.preventDefault();
