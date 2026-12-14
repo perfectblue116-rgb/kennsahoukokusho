@@ -41,7 +41,11 @@ input::placeholder{color:transparent}input[type=date]{display:none}
 #plan{z-index:8}#note{z-index:12;align-items:center;gap:8px;padding:calc(10px + env(safe-area-inset-top)) 10px;overflow:auto}
 #plan .row{max-width:none;padding:calc(8px + env(safe-area-inset-top)) 8px 8px;background:#fff}
 #plan button:not(.main){background:#e4eaee}
-#planwrap{flex:1;overflow:auto}#planwrap,#planwrap *{touch-action:none!important}#stage{position:relative;margin:auto;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+#planbody{flex:1;display:flex;min-height:0}#planwrap{flex:1;min-width:0;overflow:auto}
+#thumbs{flex:none;width:104px;overflow-y:auto;background:#c3ced4;padding:6px;display:flex;flex-direction:column;gap:6px}
+#plan #thumbs button{flex:none;padding:4px;background:#fff;font-size:11px;line-height:1.3;word-break:break-all;border:3px solid transparent}
+#plan #thumbs button.on{border-color:#1f3a4d;background:#ffd45c}#thumbs img{display:block;width:100%;max-height:120px;object-fit:contain;background:#fff}
+#planwrap,#planwrap *{touch-action:none!important}#stage{position:relative;margin:auto;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 #stage canvas{position:static;width:100%;height:auto;border:0;touch-action:pan-x pan-y;display:block}
 .pin{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;border:2px solid #fff;color:#fff;font:bold 13px/22px sans-serif;text-align:center}
 #note textarea,#nb{font:inherit;font-size:18px;width:100%;max-width:600px;padding:10px;flex:none}
@@ -80,16 +84,16 @@ input::placeholder{color:transparent}input[type=date]{display:none}
 <div id="types"></div>
 
 <div id="pad">
-<div class="row"><button onclick="closePad()">閉じる</button><button onclick="scrollPad(-5)">▲</button><button onclick="scrollPad(5)">▼</button><button onclick="strokes.pop();draw()">1画戻す</button><button onclick="strokes=[];draw()">全消し</button><button class="main" id="go" onclick="commit()">反映する</button><span id="msg"></span></div>
+<div class="row"><button onclick="closePad()">閉じる</button><button onclick="scrollPad(-5)">▲</button><button onclick="scrollPad(5)">▼</button><button onclick="strokes.pop();draw()">1画戻す</button><button onclick="strokes=[];draw()">全消し</button><button id="er">消しゴム</button><button class="main" id="go" onclick="commit()">反映する</button><span id="msg"></span></div>
 <div class="row" id="edit"><input id="et" placeholder="指摘事項" style="flex:1"><button id="part">部位</button><button id="del">行を削除</button></div>
 <div id="cvbox"><canvas id="cv" width="1000" height="1000"></canvas></div>
 </div>
 
 <div id="plan" class="full">
-<div class="row"><button onclick="$('plan').className='full';render()">閉じる</button><select id="ps"></select><button class="main" onclick="pf.click()">図面を追加</button><input id="pf" type="file" accept="application/pdf" multiple hidden><button id="pd">図面を削除</button>
+<div class="row"><button onclick="$('plan').className='full';render()">閉じる</button><button class="main" onclick="pf.click()">図面を追加</button><input id="pf" type="file" accept="application/pdf" multiple hidden><button id="pd">図面を削除</button>
 <button onclick="turn(-1)">◀</button><span id="pno"></span><button onclick="turn(1)">▶</button><button onclick="magnify(1/1.4)">－</button><button onclick="magnify(1.4)">＋</button>
 <b style="color:#e06c00">●電気</b><b style="color:#1459d9">●設備</b><b style="color:#d11a1a">●内装</b><b style="color:#12823b">●その他</b><span>指摘箇所を長押し</span></div>
-<div id="planwrap"><div id="stage"><canvas id="pc"></canvas><div id="pins"></div></div></div>
+<div id="planbody"><div id="thumbs"></div><div id="planwrap"><div id="stage"><canvas id="pc"></canvas><div id="pins"></div></div></div></div>
 </div>
 <div id="note" class="full">
 <div class="row" id="cats"></div>
@@ -142,7 +146,7 @@ function layout(){
  const n=used(),pages=[[]];let i=0;
  const size=()=>pages.length>1?45:38,last=()=>pages[pages.length-1];
  while(i<n){
-  const r=S.rows[i]||{},lines=wrap((r.pin?(i+1)+'. ':'')+(r.t||''));
+  const r=S.rows[i]||{},lines=wrap(r.t||'');
   if(last().length&&((r.b&&last().length>=size()-3)||last().length+lines.length>size())){while(last().length<size())last().push({i,gap:true});pages.push([])}
   lines.forEach((t,j)=>last().push({i,t,cont:j>0}));i++;
   if(last().length>=size())pages.push([]);
@@ -279,21 +283,34 @@ cv.onpointerdown=e=>{e.preventDefault();
  else if(e.pointerType==='touch'&&e.timeStamp-penAt<1000)return;
  if(cur)return;
  const q=at(cv,e),i=first0+Math.floor(q[1]/LH);
+ if(erasing){if(rub&&e.pointerType!=='pen')return;cv.setPointerCapture(e.pointerId);rub={id:e.pointerId,p:q,x:q[0],i,far:0,hit:false};erase(q,q);return}
  clearTimeout(timer);cv.setPointerCapture(e.pointerId);cur={id:e.pointerId,type:e.pointerType,s:[q]};
  cur.s.blank=!S.rows[i];strokes.push(cur.s);draw()};
-cv.onpointermove=e=>{if(cur&&cur.id===e.pointerId){if(cur.type==='pen')penAt=e.timeStamp;cur.s.push(at(cv,e));draw()}};
+cv.onpointermove=e=>{if(rub&&rub.id===e.pointerId){const q=at(cv,e);rub.far=Math.max(rub.far,Math.abs(q[0]-rub.x));erase(rub.p,q);rub.p=q;return}
+ if(cur&&cur.id===e.pointerId){if(cur.type==='pen')penAt=e.timeStamp;cur.s.push(at(cv,e));draw()}};
 const later=()=>{clearTimeout(timer);if(strokes.length)timer=setTimeout(()=>flush(false),3000)};
 /* 清書済みの行を軽くタップ＝選択（部位欄は選択画面）、書けばその欄を書き直し */
 const isTap=s=>['0','1'].every(k=>Math.max(...s.map(p=>p[k]))-Math.min(...s.map(p=>p[k]))<14);
-cv.onpointerup=cv.onpointercancel=e=>{if(!cur||cur.id!==e.pointerId)return;
+cv.onpointerup=cv.onpointercancel=e=>{if(rub&&rub.id===e.pointerId){const{i,x,far,hit}=rub,r=S.rows[i],f=x<DIV?'b':'t';rub=null;
+  if(e.type==='pointerup'&&!hit&&far>=60&&r&&!strokes.some(s=>first0+rowOf(s)===i)){delete r[f];delete r[f+'i'];save();if(sel===i&&f==='t')$('et').value=''}
+  draw();return}
+ if(!cur||cur.id!==e.pointerId)return;
  const s=cur.s,k=rowOf(s),i=first0+k;cur=null;
  if(!s.blank&&isTap(s)&&!strokes.some(o=>o!==s&&rowOf(o)===k)){strokes.pop();later();
   if(s[0][0]<DIV){select(i);openParts(i)}else select(i);return}
  if(sel>=0)select(-1);later()};
+/* 消しゴム：なぞった線を消す。清書済みの文字は横にこすると欄ごと消える */
+let erasing=false,rub=null;
+function setEraser(v){erasing=v;rub=null;$('er').textContent=v?'✓ 消しゴム':'消しゴム';$('er').style.background=v?'#ffd45c':'';
+ if(v)clearTimeout(timer);else later()}
+$('er').onclick=()=>setEraser(!erasing);
+function erase(a,b){const dx=b[0]-a[0],dy=b[1]-a[1],L=dx*dx+dy*dy;
+ const near=p=>{const t=L?Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/L)):0;return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy)<22};
+ const n=strokes.length;strokes=strokes.filter(s=>!s.some(near));if(strokes.length<n)rub.hit=true;draw()}
 /* 指が2本以上触れたら（ピンチ）、書きかけの線を取り消す */
 function pinch(el,cancel){el.addEventListener('touchstart',e=>{
  if([...e.touches].filter(t=>t.touchType!=='stylus').length>1)cancel()})}
-pinch(cv,()=>{if(cur&&cur.type==='touch'){strokes.splice(strokes.indexOf(cur.s),1);cur=null;draw();later()}});
+pinch(cv,()=>{rub=null;if(cur&&cur.type==='touch'){strokes.splice(strokes.indexOf(cur.s),1);cur=null;draw();later()}});
 ['touchstart','touchmove'].forEach(t=>cv.addEventListener(t,e=>e.preventDefault(),{passive:false}));
 
 function select(i){sel=i;const r=S.rows[i];
@@ -305,7 +322,7 @@ $('del').onclick=()=>{if(sel<0||!confirm('この行を削除しますか？'))re
  save();select(-1)};
 function scrollPad(d){if(strokes.length)return;first0=Math.max(0,Math.min(S.rows.length,first0+d));select(-1)}
 function openPad(i){
- S.rows=S.rows.filter(filled);strokes=[];$('msg').textContent='';
+ S.rows=S.rows.filter(filled);strokes=[];$('msg').textContent='';setEraser(false);
  first0=i>=0?Math.max(0,i-4):Math.max(0,S.rows.length-5);
  $('pad').className='on';select(i>=0?i:-1);requestAnimationFrame(sizePad)}
 /* 見えている範囲に手書き画面を合わせる（拡大中・回転時も切れない） */
@@ -346,9 +363,9 @@ const flush=all=>job=job.then(async()=>{
    if(target){if(got.b)target.b=got.b;if(got.t)target.t=got.t}else if(filled(got))S.rows.push(got);
    strokes=strokes.filter(s=>!l.includes(s));save();draw()}
   if(!strokes.length&&S.rows.length-first0>6)first0=S.rows.length-5;
-  $('msg').textContent='';save();draw()
+  $('msg').textContent='';save();if(sel>=0)$('et').value=S.rows[sel]?.t||'';draw()
  }catch(e){$('msg').textContent='認識できませんでした。通信状態を確認して「反映する」を押してください'}});
-async function commit(){clearTimeout(timer);await flush(true);if(!strokes.length)closePad()}
+async function commit(){clearTimeout(timer);await flush(true);if(!strokes.length)$('msg').textContent='反映しました'}
 
 /* 画像読込：外部に送信せず、この端末の中で行ごとに切り抜いて貼り付ける */
 async function cutImage(f){
@@ -447,16 +464,27 @@ async function parse(buf){
  pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
  return{raw:buf.slice(0),doc:await pdfjsLib.getDocument({data:buf.slice(0),isEvalSupported:false,cMapUrl:'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/',cMapPacked:true}).promise}}
 async function getDoc(id){if(!docs[id]){const b=await stored(id);if(b)try{docs[id]=await parse(b)}catch(e){}}return docs[id]}
-function planList(){const s=$('ps');s.textContent='';S.plans.forEach(p=>s.add(new Option(p.name,p.id)));if(pid)s.value=pid}
-async function use(id){pid=id||null;doc=null;shown++;planList();
+const small={};let tseq=0;
+const mark=()=>[...$('thumbs').children].forEach(b=>b.className=b.dataset.k===pid+':'+pg?'on':'');
+async function thumbs(){const seq=++tseq,box=$('thumbs');box.textContent='';
+ for(const {id,name} of [...S.plans]){
+  const e=await getDoc(id);if(seq!==tseq)return;
+  for(let n=1;n<=(e?e.doc.numPages:1);n++){
+   const k=id+':'+n,b=document.createElement('button'),m=document.createElement('img');
+   b.dataset.k=k;b.append(m,name+(e&&e.doc.numPages>1?' P'+n:e?'':'（未読込）'));box.appendChild(b);
+   b.onclick=()=>{if(pid===id&&doc){pg=n;mag=1;show()}else use(id,n)};mark();
+   if(!e){m.remove();continue}
+   if(!small[k])try{const page=await e.doc.getPage(n),one=page.getViewport({scale:1}),v=page.getViewport({scale:200/Math.max(one.width,one.height)}),c=document.createElement('canvas');
+    c.width=v.width;c.height=v.height;await page.render({canvasContext:c.getContext('2d'),viewport:v}).promise;small[k]=c.toDataURL('image/jpeg',.8)}catch(x){}
+   if(seq!==tseq)return;if(small[k])m.src=small[k]}}}
+async function use(id,n=1){pid=id||null;pg=n;doc=null;shown++;mark();
  const c=$('pc');c.width=c.height=0;c.dataset.p='';$('pins').textContent='';$('pno').textContent='';
  if(!pid)return;
  const e=await getDoc(pid);if(pid!==id)return;
  if(!e){alert('この端末に図面がありません。同じPDFを「図面を追加」で読み込んでください');return}
- doc=e.doc;pg=1;mag=1;await show()}
+ doc=e.doc;pg=n;mag=1;await show()}
 async function openPlan(){$('plan').className='full on';await making;
- await use(S.plans.some(p=>p.id===pid)?pid:S.plans[0]?.id)}
-$('ps').onchange=()=>use($('ps').value);
+ thumbs();await use(S.plans.some(p=>p.id===pid)?pid:S.plans[0]?.id)}
 $('pf').onchange=async e=>{const files=[...e.target.files];e.target.value='';let last=null;
  for(const [n,f] of files.entries()){
   const buf=await f.arrayBuffer(),name=f.name.replace(/\.pdf$/i,'');let got;
@@ -465,12 +493,12 @@ $('pf').onchange=async e=>{const files=[...e.target.files];e.target.value='';let
   const id=old?old.id:'d'+Date.now()+n;docs[id]=got;
   try{await db('readwrite',s=>s.put(buf,id))}catch(x){alert('図面を端末に保存できませんでした。画面を閉じると再読込が必要です')}
   if(old)old.name=name;else S.plans.push({id,name});last=id}
- if(last){save();await use(last);planPages()}};
+ if(last){save();thumbs();await use(last);planPages()}};
 $('pd').onclick=async()=>{const p=S.plans.find(p=>p.id===pid);
  if(!p||!confirm('「'+p.name+'」を削除しますか？ 指摘はリストに残り、図面上の位置は消えます'))return;
  try{await db('readwrite',s=>s.delete(p.id))}catch(x){}
  delete docs[p.id];S.plans=S.plans.filter(x=>x!==p);S.rows.forEach(r=>{if(r.pin&&planOf(r.pin)===p.id)delete r.pin});
- render();await use(S.plans[0]?.id)};
+ render();thumbs();await use(S.plans[0]?.id)};
 let shown=0;
 /* 別のキャンバスに描き終えてから差し替える（拡大中に図面が白くならない） */
 async function show(){
@@ -486,7 +514,7 @@ async function show(){
  try{await task.promise}catch(e){return}
  if(seq!==shown)return;
  c.width=o.width;c.height=o.height;c.getContext('2d').drawImage(o,0,0);o.width=o.height=0}
-const zoomLabel=()=>$('pno').textContent=pg+' / '+doc.numPages+'　'+Math.round(mag*100)+'%';
+const zoomLabel=()=>{mark();$('pno').textContent=pg+' / '+doc.numPages+'　'+Math.round(mag*100)+'%'};
 /* ピンチ：指の間の位置を固定したまま拡大縮小し、指を離したら鮮明に描き直す */
 const wrapBox=$('planwrap');let zoomFrom=null,redraw=0;
 function zoomStart(x,y){const r=$('stage').getBoundingClientRect();return{mag,fx:(x-r.left)/r.width,fy:(y-r.top)/r.height}}
