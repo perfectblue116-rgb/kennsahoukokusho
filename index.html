@@ -48,7 +48,7 @@ input::placeholder{color:transparent}input[type=date]{display:none}
 #planwrap,#planwrap *{touch-action:none!important}#stage{position:relative;margin:auto;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 #stage canvas{position:static;width:100%;height:auto;border:0;touch-action:pan-x pan-y;display:block}
 .pin{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;border:2px solid #fff;color:#fff;font:bold 13px/22px sans-serif;text-align:center}
-#note textarea,#nb{font:inherit;font-size:18px;width:100%;max-width:600px;padding:10px;flex:none}
+#note textarea,#nb,#ns{font:inherit;font-size:18px;width:100%;max-width:600px;padding:10px;flex:none}
 #mini{position:static;width:100%;max-width:900px;height:300px;flex:none}
 #types textarea{font:inherit;font-size:16px;padding:10px;border-radius:6px;border:0}
 #note button.plain,#types button.plain{font-family:inherit}
@@ -59,6 +59,9 @@ input::placeholder{color:transparent}input[type=date]{display:none}
 .tip.b{translate:0 calc(100% + 48px)}.tip.b::before,.tip.b::after{top:auto;bottom:100%;border-top:0;border-bottom:11px solid #ffc107}
 .tip.b::after{border-width:0 4px 7px;border-bottom-color:#fff;margin:0 0 -1px}
 .tip button{font-size:12px;padding:0 6px;margin-left:8px;border:0;vertical-align:baseline}
+.lab{font-weight:bold;font-size:14px;color:#1f3a4d;width:100%;max-width:600px;flex:none}
+.pl{position:absolute;transform:translate(16px,-9px);font:bold 11px/1.2 sans-serif;background:#fffe;border:1.5px solid;padding:1px 4px;border-radius:3px;pointer-events:none;color:#000;white-space:nowrap;z-index:1}
+.pl.r{transform:translate(calc(-100% - 16px),-9px)}
 .cell img.ink{max-width:100%;max-height:100%;object-fit:contain;margin-right:auto}
 #types>img.snip{background:#fff;height:auto;max-height:90px;object-fit:contain;border-radius:6px;padding:4px}
 /* ツールバーは丸ゴシック太文字 */
@@ -99,8 +102,12 @@ input::placeholder{color:transparent}input[type=date]{display:none}
 </div>
 <div id="note" class="full">
 <div class="row" id="cats"></div>
-<input id="nb" placeholder="部位（部屋番号など）">
+<div class="lab">① 部屋（どの部屋か）</div>
+<input id="nb" placeholder="部屋（101号室など）">
 <div class="row" id="np"></div>
+<div class="lab">② 部位（その部屋のどこか）</div>
+<input id="ns" placeholder="部位（壁・天井・床など）">
+<div class="row" id="nsp"></div>
 <div class="row" id="ni"></div>
 <div class="row"><button onclick="mode(false)">キーボード入力</button><button onclick="mode(true)">手書き入力</button></div>
 <textarea id="nt" rows="3" placeholder="指摘内容"></textarea>
@@ -211,7 +218,7 @@ function render(){
   for(let k=0;k<=count;k++)el(g,'div',64,y0+k*rh,493.6,.6,'h');
   for(let k=0;k<count;k++){
    const {i,gap,cont,t}=plan[p][k],r=(!gap&&S.rows[i])||{},y=y0+k*rh+.6;
-   [['b',0],['t',1]].forEach(([f,c])=>{const e=el(g,'div',X[c]+.6,y,X[c+1]-X[c]-.6,rh-.6,'cell',(f==='t'?t:cont?'':r[f])||'');
+   [['b',0],['t',1]].forEach(([f,c])=>{const e=el(g,'div',X[c]+.6,y,X[c+1]-X[c]-.6,rh-.6,'cell',(f==='t'?t:cont?'':f==='b'?roomPart(r):r[f])||'');
     const pic=f==='b'?r.bi:r.ti;
     if(pic&&!r[f]&&!cont){const m=document.createElement('img');m.src=pic;m.className='ink';e.appendChild(m)}
     e.onclick=()=>gap||!S.rows[i]?openPad():r.bi||r.ti?openImg(i):f==='b'?openParts(i):openPad(i);cells.push(e)});
@@ -238,27 +245,53 @@ const itemsOf=n=>S.parts.find(p=>p.n===n)?.items||[];
 function sheet(){const d=$('types');d.textContent='';d.className='on';d.onclick=e=>{if(e.target===d)d.className=''};
  return(tag,props)=>{const e=Object.assign(document.createElement(tag),props);d.appendChild(e);return e}}
 const shut=()=>$('types').className='';
+const roomPart=r=>[r.b,r.s].filter(Boolean).join('／');
+const SUBS=['壁','天井','床','建具','窓','照明','コンセント','配管','設備機器','その他'];
+const planName=id=>S.plans.find(x=>x.id===id)?.name;
+const partLabel=p=>{const nm=p.d&&planName(p.d);return p.n+'（'+p.items.length+'件）'+(nm?'　▶ '+nm+(p.p?' P'+p.p:''):'　※図面未設定')};
+/* 部位に紐付けた図面を開く */
+async function openPlanAt(id,n){await making;if(!S.plans.some(x=>x.id===id))return;
+  $('plan').className='full on';thumbs();await use(id,n||1)}
 function openReg(){const make=sheet();
- S.parts.forEach(p=>make('button',{className:'plain',textContent:p.n+'（'+p.items.length+'件）',onclick:()=>editPart(p)}));
+  if(!S.plans.length)make('div',{textContent:'先に「図面PDFを登録」でPDFを登録すると、部位ごとに図面を選べます',style:'color:#fff;font-size:14px;padding:4px 8px;text-align:center'});
+  S.parts.forEach(p=>{make('button',{className:'plain',textContent:partLabel(p),onclick:()=>editPart(p)});
+   if(p.d&&planName(p.d))make('button',{textContent:'この部位の図面を開く',onclick:()=>{shut();openPlanAt(p.d,p.p)}})});
  make('button',{className:'main',textContent:'＋ 部位を追加',onclick:()=>editPart()});
  make('button',{textContent:'閉じる',onclick:shut})}
 function editPart(p){const make=sheet();
  const n=make('input',{value:p?.n||'',placeholder:'部位名（例：101号室 浴室）'});
- const t=make('textarea',{rows:8,value:p?.items.join('\n')||'',placeholder:'指摘内容（1行に1件）'});
- make('button',{className:'main',textContent:'保存',onclick:()=>{const name=n.value.trim();if(!name){alert('部位名を入力してください');return}
+   const t=make('textarea',{rows:8,value:p?.items.join('\n')||'',placeholder:'指摘内容（1行に1件）'});
+  /* この部位に対応する図面PDF（登録済みの図面から選ぶ） */
+  make('div',{textContent:'この部位の図面PDF',style:'color:#fff;font-size:14px;text-align:center'});
+  const ps=make('select'),pgs=make('select');
+  ps.add(new Option(S.plans.length?'（図面を選択しない）':'（図面PDFが未登録です）',''));
+  S.plans.forEach(x=>ps.add(new Option(x.name,x.id)));
+  ps.value=S.plans.some(x=>x.id===p?.d)?p.d:'';
+  const fillPg=async want=>{pgs.textContent='';const id=ps.value;if(!id){pgs.style.display='none';return}
+   const e=await getDoc(id),cnt=e?e.doc.numPages:1;if(ps.value!==id)return;
+   pgs.add(new Option('全ページ',0));for(let k=1;k<=cnt;k++)pgs.add(new Option('ページ'+k,k));
+   pgs.value=want<=cnt?want:0;pgs.style.display=cnt>1?'':'none'};
+  ps.onchange=()=>fillPg(0);fillPg(p?.d===ps.value?p?.p||0:0);
+  make('button',{className:'main',textContent:'保存',onclick:()=>{const name=n.value.trim();if(!name){alert('部位名を入力してください');return}
   if(S.parts.some(x=>x!==p&&x.n===name)){alert('同じ名前の部位があります');return}
-  const v={n:name,items:t.value.split('\n').map(x=>x.trim()).filter(Boolean)};
+  const v={n:name,items:t.value.split('\n').map(x=>x.trim()).filter(Boolean),d:ps.value,p:ps.value?+pgs.value||0:0};
   if(p)Object.assign(p,v);else S.parts.push(v);save();openReg()}});
  if(p)make('button',{textContent:'削除',onclick:()=>{if(confirm('この部位を削除しますか？')){S.parts.splice(S.parts.indexOf(p),1);save();openReg()}}});
  make('button',{textContent:'戻る',onclick:openReg})}
 function openItems(i,list){const make=sheet(),r=S.rows[i];
  list.forEach(v=>make('button',{className:'plain',textContent:v,onclick:()=>{r.t=v;shut();render();if($('pad').className==='on'){if(sel===i)$('et').value=v;draw()}}}));
  make('button',{textContent:'閉じる',onclick:shut})}
+/* 図面に対応する部位か（図面未設定の部位はどの図面でも出す） */
+const partOk=(p,q)=>!p.d||!q||(p.d===planOf(q)&&(!p.p||p.p===q.p));
 function picks(){const np=$('np'),ni=$('ni'),name=$('nb').value.trim();np.textContent=ni.textContent='';
- const add=(box,text,fn)=>{const b=el(box,'button',0,0,null,null,'plain',text);b.onclick=fn};
- S.parts.forEach(p=>add(np,(p.n===name?'✓ ':'')+p.n,()=>{$('nb').value=p.n;picks()}));
+  const add=(box,text,fn)=>{const b=el(box,'button',0,0,null,null,'plain',text);b.onclick=fn};
+  const q=edit&&edit.q,all=edit&&edit.all,hidden=S.parts.filter(p=>!partOk(p,q)&&p.n!==name);
+  S.parts.filter(p=>all||partOk(p,q)||p.n===name).forEach(p=>add(np,(p.n===name?'✓ ':'')+p.n,()=>{$('nb').value=p.n;picks()}));
+  if(hidden.length&&!all)add(np,'他の図面の部屋も表示（'+hidden.length+'件）',()=>{edit.all=true;picks()});
+  const sv=$('ns').value.trim();$('nsp').textContent='';
+  SUBS.forEach(v=>add($('nsp'),(v===sv?'✓ ':'')+v,()=>{$('ns').value=v===sv?'':v;picks()}));
  itemsOf(name).forEach(v=>add(ni,'＋ '+v,()=>{const t=$('nt');t.value=t.value?t.value+'、'+v:v}))}
-$('nb').oninput=picks;
+$('nb').oninput=picks;$('ns').oninput=picks;
 function openParts(i){
  const d=$('types');d.textContent='';d.className='on';
  const pick=v=>{row(i).b=v;d.className='';render();if($('pad').className==='on')draw();const list=itemsOf(v);if(list.length)openItems(i,list)};
@@ -517,13 +550,14 @@ $('pf').onchange=async e=>{const files=[...e.target.files];e.target.value='';let
 function openPlans(){const make=sheet();
  make('div',{textContent:'登録済みの図面PDF（'+S.plans.length+'件）。登録後、「図面に記載」で選んで指摘を記載します',style:'color:#fff;font-size:14px;padding:4px 8px;text-align:center'});
  S.plans.forEach(p=>{make('button',{className:'plain',textContent:p.name,onclick:()=>{}});make('button',{textContent:'削除',onclick:()=>delPlan(p)})});
- make('button',{className:'main',textContent:'＋ PDFを登録',onclick:()=>pf.click()});
- if(S.plans.length)make('button',{className:'main',textContent:'登録した図面に記載する',onclick:()=>{shut();openPlan()}});
+   make('button',{className:'main',textContent:'＋ PDFを登録',onclick:()=>pf.click()});
+  if(S.plans.length)make('button',{textContent:'部位（部屋）を登録して図面を対応づける',onclick:openReg});
+  if(S.plans.length)make('button',{className:'main',textContent:'登録した図面に記載する',onclick:()=>{shut();openPlan()}});
  make('button',{textContent:'閉じる',onclick:shut})}
 async function delPlan(p){
  if(!p||!confirm('「'+p.name+'」を削除しますか？ 指摘はリストに残り、図面上の位置は消えます'))return;
  try{await db('readwrite',s=>s.delete(p.id))}catch(x){}
- delete docs[p.id];S.plans=S.plans.filter(x=>x!==p);S.rows.forEach(r=>{if(r.pin&&planOf(r.pin)===p.id)delete r.pin});
+ delete docs[p.id];S.plans=S.plans.filter(x=>x!==p);S.rows.forEach(r=>{if(r.pin&&planOf(r.pin)===p.id)delete r.pin});S.parts.forEach(x=>{if(x.d===p.id){x.d='';x.p=0}});
  render();if($('plan').className.includes('on')){thumbs();await use(S.plans[0]?.id)}
  openPlans()}
 let shown=0;
@@ -578,14 +612,16 @@ function pins(){const box=$('pins');box.textContent='';
  S.rows.forEach((r,i)=>{const q=r.pin;if(!q||planOf(q)!==pid||q.p!==pg||!CAT[q.cat])return;
   const d=el(box,'div',0,0,null,null,'pin',i+1);
   Object.assign(d.style,{left:q.x*100+'%',top:q.y*100+'%',background:CAT[q.cat][1]});
-  d.onpointerdown=e=>e.stopPropagation();d.onclick=()=>bubble(r,q,i+1)})}
+  if(roomPart(r)){const lb=el(box,'div',0,0,null,null,'pl'+(q.x>.65?' r':''),roomPart(r));
+    Object.assign(lb.style,{left:q.x*100+'%',top:q.y*100+'%',borderColor:CAT[q.cat][1]})}
+   d.onpointerdown=e=>e.stopPropagation();d.onclick=()=>bubble(r,q,i+1)})}
 function bubble(r,q,n){
  const box=$('pins'),old=box.querySelector('.tip');old?.remove();
  if(old&&old.dataset.n==n)return;
  const t=el(box,'div',0,0,null,null,'tip'+(q.x>.6?' r':'')+(q.y<.1?' b':''));
  t.dataset.n=n;Object.assign(t.style,{left:q.x*100+'%',top:q.y*100+'%'});
- t.textContent=r.t||'';
- const b=el(t,'button',0,0,null,null,'','✎');b.title='編集';b.onclick=()=>{t.remove();openNote(r,q)};
+ t.textContent=(roomPart(r)?'【'+roomPart(r)+'】\n':'')+(r.t||'');
+  const b=el(t,'button',0,0,null,null,'','✎');b.title='編集';b.onclick=()=>{t.remove();openNote(r,q)};
  t.onpointerdown=e=>e.stopPropagation()}
 let hold=0,from=null;
 const stage=$('stage'),drop=()=>clearTimeout(hold);
@@ -595,9 +631,9 @@ stage.onpointerdown=e=>{drop();$('pins').querySelector('.tip')?.remove();if(!doc
 stage.onpointermove=e=>{if(from&&Math.hypot(e.clientX-from[0],e.clientY-from[1])>10)drop()};
 stage.onpointerup=stage.onpointercancel=drop;stage.oncontextmenu=e=>e.preventDefault();
 function openNote(r,q){
- const last=[...S.rows].reverse().find(x=>x.b);
- edit={r,q,cat:r?q.cat:null};ink=[];$('nm').textContent='';
- $('nb').value=r?r.b||'':last?last.b:'';$('nt').value=r?r.t||'':'';$('nd').style.display=r?'':'none';
+   const last=[...S.rows].reverse().find(x=>x.b&&S.parts.every(p=>p.n!==x.b||partOk(p,q)));
+  edit={r,q,cat:r?q.cat:null,all:false};ink=[];$('nm').textContent='';
+ $('nb').value=r?r.b||'':last?last.b:'';$('nt').value=r?r.t||'':'';$('ns').value=r?r.s||'':'';$('nd').style.display=r?'':'none';
  $('note').className='full on';cats();picks();mode(false)}
 function cats(){const box=$('cats');box.textContent='';
  Object.entries(CAT).forEach(([k,[name,color]])=>{const b=el(box,'button',0,0,null,null,'',(edit.cat===k?'✓ ':'')+name);
@@ -629,14 +665,15 @@ async function addNote(){
  if(!edit.cat){alert('カテゴリーを選んでください');return}
  if(!await miniRead())return;
  const t=$('nt').value.replace(/\n/g,' ').trim();if(!t){alert('指摘内容を入力してください');return}
- const data={b:$('nb').value.trim(),t,pin:{...edit.q,cat:edit.cat}};
+ if(!$('nb').value.trim()){alert('部屋を選択または入力してください');return}
+ const data={b:$('nb').value.trim(),s:$('ns').value.trim(),t,pin:{...edit.q,cat:edit.cat}};
  if(edit.r)Object.assign(edit.r,data);else S.rows.push(data);
  $('note').className='full';render();pins()}
 $('nd').onclick=()=>{if(edit.r&&confirm('この指摘を削除しますか？')){S.rows.splice(S.rows.indexOf(edit.r),1);$('note').className='full';render();pins()}};
 
 /* 印刷用：指摘のある図面ページを報告書の後ろに付ける（横長は90°回して用紙に合わせる） */
 function planPages(){making=making.then(async()=>{
- const list=S.rows.map((r,i)=>({...r.pin,n:i+1})).filter(q=>CAT[q.cat]),keys=[];
+ const list=S.rows.map((r,i)=>({...r.pin,n:i+1,lab:roomPart(r)})).filter(q=>CAT[q.cat]),keys=[];
  for(const {id} of S.plans)for(const n of [...new Set(list.filter(q=>planOf(q)===id).map(q=>q.p))].sort((a,b)=>a-b)){
   const key=id+':'+n;
   if(!images[key]){const e=await getDoc(id);if(!e||n>e.doc.numPages)continue;
@@ -652,7 +689,9 @@ function planPages(){making=making.then(async()=>{
   el(g,'img',x,y,w,h).src=m.url;
   list.filter(q=>planOf(q)===id&&q.p===n).forEach(q=>{const px=m.turn?1-q.y:q.x,py=m.turn?q.x:q.y;
    const d=el(g,'div',x+px*w-7,y+py*h-7,14,14,'c',q.n);
-   Object.assign(d.style,{borderRadius:'50%',background:CAT[q.cat][1],color:'#fff'})})});
+   Object.assign(d.style,{borderRadius:'50%',background:CAT[q.cat][1],color:'#fff'});
+    if(q.lab){const left=px>.75,lb=el(g,'div',x+px*w+(left?-10:10),y+py*h-5,null,null,'',q.lab);
+     Object.assign(lb.style,{fontSize:'6.5pt',fontWeight:'bold',background:'#fffe',border:'.5pt solid '+CAT[q.cat][1],padding:'0 2pt',borderRadius:'2pt',transform:left?'translateX(-100%)':''})}})});
  zoom()}).catch(()=>{})}
 
 /* 吹き出しを画像にする（日本語をどの端末でも同じ見た目にする） */
@@ -707,7 +746,7 @@ async function popupPDF(id){
    page.drawText(String(n),{x:tx,y:ty,size,font,color:rgb(1,1,1),rotate:degrees(v.rotation)})}
   for(const it of items){
    const{r,n,q,v,page,R,vx,vy,layer}=it,right=q.x>.6,below=q.y<.1;
-   const m=callout(r.t||'',right,below),img=await out.embedPng(m.url);
+   const m=callout((roomPart(r)?'【'+roomPart(r)+'】':'')+(r.t||''),right,below),img=await out.embedPng(m.url);
    const k=Math.max(v.width,v.height)/1000,w=m.w*k,h=m.h*k;
    const left=Math.max(0,Math.min(v.width-w,vx-m.tip*k)),bottom=below?vy+R+h:vy-R;
    const [ix,iy]=v.convertToPdfPoint(left,bottom);
