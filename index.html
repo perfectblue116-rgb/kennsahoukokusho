@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>検査報告書</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#66727a;font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif;color:#000}
+#bar{position:sticky;top:0;z-index:5;background:#1f3a4d;padding:calc(8px + env(safe-area-inset-top)) 8px 8px;display:flex;gap:8px;flex-wrap:wrap}
+button,select{font:inherit;font-size:15px;padding:9px 14px;border:0;border-radius:6px;background:#fff;color:#14232e}
+button.main{background:#ffd45c;font-weight:bold}
+.page{width:595pt;height:842pt;background:#fff;position:relative;margin:12px auto;overflow:hidden}
+.page>*{position:absolute;white-space:nowrap;line-height:1.2}
+input{font:inherit;border:0;background:transparent;border-radius:0;color:#000;min-width:0}
+.c{display:flex;align-items:center;justify-content:center;text-align:center;font-size:7.5pt;font-weight:bold}
+.cell{display:flex;align-items:center;font-size:9pt;padding:0 2pt;overflow:hidden;cursor:pointer}
+input.cell{text-align:center;cursor:text}
+.h{height:.6pt;background:#000}.v{width:.6pt;background:#000}.dot{border-top:1pt dotted #000}
+#pad,#types{display:none;position:fixed;inset:0;z-index:10;background:#eef1f3}
+#pad.on{display:flex;flex-direction:column;align-items:center;gap:6px;padding:calc(8px + env(safe-area-inset-top)) 8px 8px;overflow:auto}
+#types.on{display:flex;flex-direction:column;align-items:center;justify-content:safe center;overflow:auto;padding:16px;gap:10px;background:#000a}
+#types>*{flex:none}
+#types>*{width:240px}#types input{background:#fff;padding:10px;font-size:16px;border-radius:6px}
+.row{display:flex;gap:6px;width:100%;max-width:800px;flex-wrap:wrap;align-items:center}
+#edit input{background:#fff;padding:9px;font-size:16px;border:1px solid #9aa}
+canvas{background:#fff;touch-action:none;width:min(100%,calc(100vh - 170px));aspect-ratio:1;flex:none;border:1px solid #9aa;-webkit-user-select:none;user-select:none}
+#status{color:#fff;text-align:center;font-weight:bold;padding:6px}#status:empty{display:none}
+#msg{font-size:14px;color:#a40000;font-weight:bold}
+@page{size:A4;margin:0}
+@media print{body{background:#fff}#bar,#pad,#types,#status{display:none!important}
+.page{zoom:1!important;margin:0;break-after:page;height:841pt}.page:last-child{break-after:auto}
+input::placeholder{color:transparent}input[type=date]{display:none}
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+</style></head><body>
+<div id="bar">
+<button class="main" onclick="openPad(used())">✎ 手書きで追加</button>
+<button onclick="img.click()">手書き画像を読込</button>
+<input id="img" type="file" accept="image/*" multiple hidden>
+<button onclick="setKey()">画像読取の設定</button>
+<button onclick="print()">PDF出力</button>
+<button onclick="saveJSON()">JSON保存</button>
+<button onclick="file.click()">JSON読込</button>
+<button onclick="if(confirm('入力内容をすべて消して新規作成しますか？')){S=blank();render()}">新規</button>
+<input id="file" type="file" accept=".json" hidden>
+</div>
+<div id="status"></div>
+<div id="pages"></div>
+
+<div id="types"></div>
+
+<div id="pad">
+<div class="row"><button onclick="closePad()">閉じる</button><button onclick="strokes.pop();draw()">1画戻す</button><button onclick="strokes=[];draw()">全消し</button><button class="main" id="go" onclick="recognize()">反映する</button><span id="msg"></span></div>
+<div class="row" id="edit"><input id="et" placeholder="指摘事項" style="flex:1"><button id="redo">消して書き直す</button><button id="del">行を削除</button></div>
+<canvas id="cv" width="1000" height="1000"></canvas>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const TYPES=['中間','社内','設計監理者','施主','消防','建築'];
+const KEY='kensa-report-v1';
+const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const blank=()=>({type:'建築',site:'',date:today(),author:'',att:['','','',''],ok:[false,false,false],rows:[]});
+let S=blank();
+try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&Array.isArray(d.rows))S={...blank(),...d}}catch(e){}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+const filled=r=>r&&(r.b||r.t||r.co||r.due||r.done);
+const used=()=>{let n=S.rows.length;while(n&&!filled(S.rows[n-1]))n--;return n};
+const row=i=>{while(S.rows.length<=i)S.rows.push({});return S.rows[i]};
+
+function el(p,tag,x,y,w,h,cls,text){
+ const e=document.createElement(tag);e.className=cls||'';
+ Object.assign(e.style,{left:x+'pt',top:y+'pt'});
+ if(w!=null)e.style.width=w+'pt';if(h!=null)e.style.height=h+'pt';
+ if(text!=null)e.textContent=text;p.appendChild(e);return e}
+function input(p,x,y,w,h,val,set,cls,ph){
+ const e=el(p,'input',x,y,w,h,cls);e.value=val||'';e.placeholder=ph||'';
+ e.oninput=()=>{set(e.value);save()};return e}
+const wareki=s=>{if(!s)return'';const d=new Date(s+'T00:00');
+ return new Intl.DateTimeFormat('ja-JP-u-ca-japanese',{era:'long',year:'numeric',month:'long',day:'numeric'}).format(d)+' ('+'日月火水木金土'[d.getDay()]+')'};
+function fit(e,max){let s=max;e.style.fontSize=s+'pt';while(e.scrollWidth>e.clientWidth&&s>4){s-=.5;e.style.fontSize=s+'pt'}}
+
+/* 各ページの行に入れるデータ番号を決める。gap=改ページで空けた行 */
+function layout(){
+ const n=used(),pages=[[]];let i=0;
+ const size=()=>pages.length>1?45:38,last=()=>pages[pages.length-1];
+ while(i<n){
+  if(last().length>=size()-3&&S.rows[i]&&S.rows[i].b){while(last().length<size())last().push({i,gap:true});pages.push([])}
+  last().push({i:i++});
+  if(last().length===size())pages.push([]);
+ }
+ while(last().length<size())last().push({i:i++});
+ return pages}
+const X=[64,116.5,394.5,475.5,516.5,557];
+function render(){
+ const box=$('pages');box.textContent='';
+ const plan=layout(),pages=plan.length,cells=[];
+ for(let p=0;p<pages;p++){
+  const g=el(box,'div',0,0,null,null,'page');g.style.left=g.style.top='';
+  const first=p===0,top=first?156:56,head=first?19:19.6,y0=top+head,count=first?38:45,rh=first?16:15.8,end=y0+count*rh;
+  if(first){
+   el(g,'div',511,31,46,10,'c','Ver 5.0');
+   const t=el(g,'div',94,45,300,16,'cell',(S.type||'　　')+'　　　検 査 報 告 書');
+   t.style.fontWeight='bold';t.style.fontSize='11.5pt';t.onclick=openTypes;fit(t,11.5);
+   el(g,'div',64,76,50,11,'c','現　場　名');
+   input(g,116,75,260,13,S.site,v=>S.site=v,'','タップして現場名を入力').style.fontSize='9pt';
+   el(g,'div',64,89,50,11,'c','検査実施日');
+   const dt=el(g,'div',118,88,140,13,'cell',wareki(S.date)||'日付を選択');dt.style.fontSize='7.5pt';
+   const pick=input(g,118,88,140,13,S.date,v=>{},'');pick.type='date';pick.style.opacity=0;
+   pick.onchange=()=>{S.date=pick.value;save();render()};
+   pick.onclick=()=>{try{pick.showPicker()}catch(e){}};
+   ['部長承認','次長承認','現場確認'].forEach((s,i)=>{const x=376+i*40;
+    el(g,'div',x,65,40,9,'c',s);
+    const b=el(g,'div',x+10,74,20,13,'c',S.ok[i]?'☑':'□');b.style.fontSize='12pt';
+    b.onclick=()=>{S.ok[i]=!S.ok[i];save();render()}});
+   el(g,'div',505,65,42,9,'c','作成者');
+   input(g,498,75,59,13,S.author,v=>S.author=v,'c','入力');
+   el(g,'div',376,88,181,.6,'h');
+   el(g,'div',455,90,40,11,'c','Ver　5.0');
+   el(g,'div',64,101.7,493,.6,'h');
+   el(g,'div',64,117,52,26,'c').innerHTML='検　査<br>立会者';
+   S.att.forEach((v,i)=>{el(g,'div',116.5,112+i*11,440.5,0,'dot');
+    input(g,120,102+i*11,434,10,v,x=>S.att[i]=x).style.fontSize='8pt'});
+   el(g,'div',64,102,.6,54,'v');el(g,'div',116.5,102,.6,54,'v');el(g,'div',557,102,.6,54,'v');
+  }else el(g,'div',488,43,69,.6,'h');
+  el(g,'div',500,first?90:31,57,11,'c',(p+1)+'　p a g e');
+  ['部　位',first?'指　　摘　　事　　項':'確　認　事　項','業　者　名','完　了\n予定日','完了日'].forEach((s,i)=>{
+   el(g,'div',X[i],top,X[i+1]-X[i],head,'c',s).style.whiteSpace='pre'});
+  X.forEach(x=>el(g,'div',x,top,.6,end-top,'v'));
+  el(g,'div',64,top,493.6,.6,'h');
+  for(let k=0;k<=count;k++)el(g,'div',64,y0+k*rh,493.6,.6,'h');
+  for(let k=0;k<count;k++){
+   const {i,gap}=plan[p][k],r=(!gap&&S.rows[i])||{},y=y0+k*rh+.6;
+   [['b',0],['t',1]].forEach(([f,c])=>{const e=el(g,'div',X[c]+.6,y,X[c+1]-X[c]-.6,rh-.6,'cell',r[f]||'');
+    e.onclick=()=>f==='b'&&!gap&&filled(S.rows[i])?openParts(i):openPad(i,gap);cells.push(e)});
+   [['co',2],['due',3],['done',4]].forEach(([f,c])=>{
+    const e=input(g,X[c]+.6,y,X[c+1]-X[c]-.6,rh-.6,r[f],v=>row(i)[f]=v,'cell');
+    if(gap)e.disabled=true;
+    e.onchange=()=>{if(layout().length!==pages||plan[pages-1].at(-1).i<used())render()}});
+  }
+ }
+ cells.forEach(e=>fit(e,9));zoom();save();
+}
+function zoom(){const z=Math.min(2,(innerWidth-12)/(595*4/3));document.querySelectorAll('.page').forEach(p=>p.style.zoom=z)}
+addEventListener('resize',zoom);
+
+function openTypes(){
+ const d=$('types');d.textContent='';d.className='on';
+ const pick=v=>{S.type=v;d.className='';render()};
+ TYPES.forEach(t=>{const b=document.createElement('button');b.textContent=t;b.onclick=()=>pick(t);d.appendChild(b)});
+ const i=document.createElement('input');i.placeholder='自由入力';i.value=TYPES.includes(S.type)?'':S.type;d.appendChild(i);
+ const ok=document.createElement('button');ok.className='main';ok.textContent='決定';ok.onclick=()=>pick(i.value.trim()||S.type);d.appendChild(ok);
+ d.onclick=e=>{if(e.target===d)d.className=''}}
+
+function openParts(i){
+ const d=$('types');d.textContent='';d.className='on';
+ const pick=v=>{row(i).b=v;d.className='';render()};
+ const add=(label,fn,cls)=>{const b=document.createElement('button');b.textContent=label;b.className=cls||'';b.onclick=fn;d.appendChild(b)};
+ [...new Set(S.rows.map(r=>r&&r.b).filter(Boolean))].forEach(v=>add(v,()=>pick(v)));
+ add('空欄にする',()=>pick(''));
+ const inp=document.createElement('input');inp.placeholder='新しい部位を入力';d.appendChild(inp);
+ add('決定',()=>inp.value.trim()?pick(inp.value.trim()):d.className='','main');
+ d.onclick=e=>{if(e.target===d)d.className=''}}
+
+/* 手書き：1行=1項目、左の縦線より左=部位、右=指摘事項 */
+const cv=$('cv'),ctx=cv.getContext('2d'),LH=100,DIV=200;
+let strokes=[],cur=null,at=0,editing=false,penAt=-1e9,busy=false,rewrite=false;
+function draw(){
+ ctx.clearRect(0,0,1000,1000);ctx.lineWidth=2;ctx.strokeStyle='#bcd';
+ for(let y=LH;y<1000;y+=LH){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(1000,y);ctx.stroke()}
+ if(!rewrite){ctx.strokeStyle='#d66';ctx.beginPath();ctx.moveTo(DIV,0);ctx.lineTo(DIV,1000);ctx.stroke();
+ ctx.fillStyle='#bbb';ctx.font='20px sans-serif';ctx.fillText('部位',8,24);ctx.fillText('指摘事項（1行に1項目）',DIV+8,24)}else{ctx.fillStyle='#888';ctx.font='20px sans-serif';ctx.fillText('この項目の指摘事項だけを書き直す',8,24)}
+ ctx.strokeStyle='#111';ctx.lineWidth=4;ctx.lineCap=ctx.lineJoin='round';
+ strokes.forEach(s=>{ctx.beginPath();s.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));
+  if(s.length<2)ctx.lineTo(s[0][0]+1,s[0][1]);ctx.stroke()})}
+const pt=e=>{const r=cv.getBoundingClientRect();return[Math.round((e.clientX-r.left)*1000/r.width),Math.round((e.clientY-r.top)*1000/r.height),Math.round(e.timeStamp)]};
+/* 指・ペンの両方で書ける。ペン使用の直後1秒だけは、手のひらの接触を無視する */
+cv.onpointerdown=e=>{e.preventDefault();if(busy)return;
+ if(e.pointerType==='pen'){penAt=e.timeStamp;if(cur&&cur.type==='touch'){strokes.splice(strokes.indexOf(cur.s),1);cur=null}}
+ else if(e.pointerType==='touch'&&e.timeStamp-penAt<1000)return;
+ if(cur)return;cv.setPointerCapture(e.pointerId);cur={id:e.pointerId,type:e.pointerType,s:[pt(e)]};strokes.push(cur.s);draw()};
+cv.onpointermove=e=>{if(cur&&cur.id===e.pointerId){if(cur.type==='pen')penAt=e.timeStamp;cur.s.push(pt(e));draw()}};
+cv.onpointerup=cv.onpointercancel=e=>{if(cur&&cur.id===e.pointerId)cur=null};
+['touchstart','touchmove'].forEach(t=>cv.addEventListener(t,e=>e.preventDefault(),{passive:false}));
+
+function openPad(i,gap){
+ at=i;rewrite=false;editing=!gap&&filled(S.rows[i]);strokes=[];$('msg').textContent='';
+ $('edit').style.display=editing?'flex':'none';
+ if(editing){$('et').value=S.rows[i].t||''}
+ $('pad').className='on';draw()}
+function applyEdit(){if(editing){row(at).t=$('et').value}}
+function closePad(){if(busy)return;applyEdit();$('pad').className='';render()}
+$('redo').onclick=()=>{if(busy)return;editing=false;rewrite=true;strokes=[];$('edit').style.display='none';
+ $('msg').textContent='指摘事項を書いてください（部位は変わりません）';draw()};
+$('del').onclick=()=>{if(!busy&&confirm('この行を削除しますか？')){const gone=S.rows.splice(at,1)[0],next=S.rows[at];if(gone&&gone.b&&filled(next)&&!next.b)next.b=gone.b;editing=false;closePad()}};
+
+async function read(list,w){
+ if(!list.length)return'';
+ const x0=Math.min(...list.flat().map(p=>p[0])),y0=Math.floor(list[0][0][1]/LH)*LH;
+ const ink=list.map(s=>[s.map(p=>p[0]-x0),s.map(p=>p[1]-y0),s.map(p=>p[2]-list[0][0][2])]);
+ const res=await fetch('https://inputtools.google.com/request?itc=ja-t-i0-handwrit&app=demopage',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({options:'enable_pre_space',requests:[{writing_guide:{writing_area_width:w,writing_area_height:LH},ink,language:'ja'}]})});
+ const j=await res.json();if(j[0]!=='SUCCESS')throw new Error(j[0]);
+ return j[1][0][1][0]||''}
+
+async function recognize(){
+ if(busy)return;
+ if(!strokes.length){closePad();return}
+ busy=true;$('go').disabled=true;$('msg').textContent='文字を認識中…';
+ const lines=Array.from({length:10},()=>({b:[],t:[]}));
+ strokes.forEach(s=>{const avg=k=>s.reduce((a,p)=>a+p[k],0)/s.length;
+  lines[Math.max(0,Math.min(9,Math.floor(avg(1)/LH)))][avg(0)<DIV?'b':'t'].push(s)});
+ try{
+  if(rewrite){
+   let text='';
+   for(let y=0;y<10;y++){const l=[...lines[y].b,...lines[y].t];if(l.length)text+=await read(l,1000)}
+   if(text)row(at).t=text;
+   busy=false;editing=false;closePad();$('go').disabled=false;return}
+  const got=await Promise.all(lines.filter(l=>l.b.length||l.t.length).map(async l=>({b:await read(l.b,DIV),t:await read(l.t,1000-DIV)})));
+  applyEdit();
+  let i=editing?at+1:at;
+  got.forEach(r=>{if(filled(S.rows[i]))S.rows.splice(i,0,r);else{row(i);S.rows[i]=r}i++});
+  busy=false;editing=false;closePad();
+ }catch(e){$('msg').textContent='認識できませんでした。通信状態を確認して、もう一度「反映する」を押してください（手書きは残っています）';}
+ busy=false;$('go').disabled=false}
+
+const AKEY='kensa-api-key';
+const getKey=()=>{try{return localStorage.getItem(AKEY)||''}catch(e){return''}};
+let apiKey=getKey();
+function setKey(){
+ const d=$('types');d.textContent='';d.className='on';
+ const i=document.createElement('input');i.type='password';i.placeholder='Claude APIキー';i.value=apiKey;
+ const ok=document.createElement('button');ok.className='main';ok.textContent='この端末に保存';
+ ok.onclick=()=>{apiKey=i.value.trim();try{localStorage.setItem(AKEY,apiKey)}catch(e){}d.className=''};
+ d.append(i,ok);d.onclick=e=>{if(e.target===d)d.className=''}}
+async function shrink(f){
+ const url=URL.createObjectURL(f),im=new Image();im.src=url;await im.decode();
+ const k=Math.min(1,1568/Math.max(im.width,im.height)),c=document.createElement('canvas');
+ c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);
+ const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);
+ URL.revokeObjectURL(url);return c.toDataURL('image/jpeg',.9).split(',')[1]}
+async function readImage(f){
+ const res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'Content-Type':'application/json','x-api-key':apiKey,
+  'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+  body:JSON.stringify({model:'claude-sonnet-5-5',max_tokens:8000,messages:[{role:'user',content:[
+   {type:'image',source:{type:'base64',media_type:'image/jpeg',data:await shrink(f)}},
+   {type:'text',text:'建築の検査の手書きメモです。縦線の左が部位（部屋番号など）、右が指摘事項で、1行が1項目です。上から順に書き写し、JSON配列だけを返してください。形式: [{"b":"部位","t":"指摘事項"}] 。部位が書かれていない行のbは空文字。読めない文字は〓にしてください。'}]}]})});
+ if(!res.ok)throw new Error(res.status===401?'APIキーが正しくありません':'通信エラー '+res.status);
+ const text=(await res.json()).content.filter(c=>c.type==='text').map(c=>c.text).join('');
+ const list=JSON.parse(text.slice(text.indexOf('['),text.lastIndexOf(']')+1));
+ return list.map(r=>({b:String(r.b||''),t:String(r.t||'')})).filter(r=>r.b||r.t)}
+$('img').onchange=async e=>{
+ const files=[...e.target.files];e.target.value='';if(!files.length)return;
+ if(!apiKey){setKey();return}
+ if(busy)return;busy=true;let count=0;
+ try{for(const [n,f] of files.entries()){
+   $('status').textContent=`画像を読み取り中… ${n+1}/${files.length}`;
+   const got=await readImage(f);S.rows.length=used();S.rows.push(...got);count+=got.length;render()}
+  $('status').textContent=count+'件を追加しました。内容を確認してください';
+ }catch(err){$('status').textContent=`読み取れませんでした（${err.message}）。${count}件は追加済みです`}
+ busy=false};
+function saveJSON(){
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,1)],{type:'application/json'}));
+ a.download=['検査報告書',S.type,S.site,S.date].filter(Boolean).join('_').replace(/[\\/:*?"<>|]/g,'')+'.json';a.click();
+ setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
+$('file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+ try{const d=JSON.parse(await f.text());if(!Array.isArray(d.rows))throw 0;
+  const b=blank();S={...b,...d,att:Array.isArray(d.att)?d.att:b.att,ok:Array.isArray(d.ok)?d.ok:b.ok,rows:d.rows.map(r=>r||{})};render()}
+ catch(x){alert('この検査報告書のJSONファイルではありません')}};
+onbeforeprint=()=>{document.title=['検査報告書',S.type,S.site,S.date].filter(Boolean).join('_')};
+onafterprint=()=>{document.title='検査報告書'};
+render();
+</script>
+</body></html>
