@@ -21,6 +21,7 @@ input.cell{text-align:center;cursor:text}
 #pad.on{display:flex;flex-direction:column;align-items:center;gap:6px;padding:calc(8px + env(safe-area-inset-top)) 8px calc(8px + env(safe-area-inset-bottom));overflow:hidden;bottom:auto;right:auto;width:100%;height:100%}
 #cvbox{flex:1;min-height:0;width:100%;position:relative}
 #types.on{display:flex;flex-direction:column;align-items:center;justify-content:safe center;overflow:auto;padding:16px;gap:10px;background:#000a}
+#types.on{z-index:20}
 #types>*{flex:none}
 #types>*{width:240px}#types input{background:#fff;padding:10px;font-size:16px;border-radius:6px}
 .row{flex:none;display:flex;gap:6px;width:100%;max-width:800px;flex-wrap:wrap;align-items:center}
@@ -29,17 +30,28 @@ canvas{position:absolute;left:0;top:0;width:100%;height:100%;background:#fff;tou
 #status{color:#fff;text-align:center;font-weight:bold;padding:6px}#status:empty{display:none}
 #msg{font-size:14px;color:#a40000;font-weight:bold}
 @page{size:A4;margin:0}
-@media print{body{background:#fff}#bar,#pad,#types,#status{display:none!important}
-.page{zoom:1!important;margin:0;break-after:page;height:841pt}.page:last-child{break-after:auto}
+@media print{body{background:#fff}#bar,#pad,#types,#status,#plan,#note{display:none!important}
+.page{zoom:1!important;margin:0;break-before:page;height:841pt}#pages>.page:first-child{break-before:auto}
 input::placeholder{color:transparent}input[type=date]{display:none}
 *{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+.full{display:none;position:fixed;inset:0;background:#dde3e7}.full.on{display:flex;flex-direction:column}
+#plan{z-index:8}#note{z-index:12;align-items:center;gap:8px;padding:calc(10px + env(safe-area-inset-top)) 10px;overflow:auto}
+#plan .row{max-width:none;padding:calc(8px + env(safe-area-inset-top)) 8px 8px;background:#fff}
+#plan button:not(.main){background:#e4eaee}
+#planwrap{flex:1;overflow:auto}#stage{position:relative;margin:auto;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+#stage canvas{position:static;width:100%;height:auto;border:0;touch-action:pan-x pan-y;display:block}
+.pin{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;border:2px solid #fff;color:#fff;font:bold 13px/22px sans-serif;text-align:center}
+#note textarea,#nb{font:inherit;font-size:18px;width:100%;max-width:600px;padding:10px;flex:none}
+#mini{position:static;width:100%;max-width:600px;height:auto;flex:none}
 </style></head><body>
 <div id="bar">
 <button class="main" onclick="openPad(used())">✎ 手書きで追加</button>
 <button onclick="img.click()">手書き画像を読込</button>
 <input id="img" type="file" accept="image/*" multiple hidden>
 <button onclick="setKey()">画像読取の設定</button>
+<button class="main" onclick="openPlan()">図面に記載</button>
 <button onclick="print()">PDF出力</button>
+<button onclick="popupPDF()">図面PDF（ポップアップ付）</button>
 <button onclick="saveJSON()">JSON保存</button>
 <button onclick="file.click()">JSON読込</button>
 <button onclick="if(confirm('入力内容をすべて消して新規作成しますか？')){S=blank();render()}">新規</button>
@@ -47,15 +59,33 @@ input::placeholder{color:transparent}input[type=date]{display:none}
 </div>
 <div id="status"></div>
 <div id="pages"></div>
+<div id="planpages"></div>
 
 <div id="types"></div>
 
 <div id="pad">
-<div class="row"><button onclick="closePad()">閉じる</button><button onclick="strokes.pop();draw()">1画戻す</button><button onclick="strokes=[];draw()">全消し</button><button class="main" id="go" onclick="recognize()">反映する</button><span id="msg"></span></div>
-<div class="row" id="edit"><input id="et" placeholder="指摘事項" style="flex:1"><button id="redo">消して書き直す</button><button id="del">行を削除</button></div>
+<div class="row"><button onclick="closePad()">閉じる</button><button onclick="scrollPad(-5)">▲</button><button onclick="scrollPad(5)">▼</button><button onclick="strokes.pop();draw()">1画戻す</button><button onclick="strokes=[];draw()">全消し</button><button class="main" id="go" onclick="commit()">反映する</button><span id="msg"></span></div>
+<div class="row" id="edit"><input id="et" placeholder="指摘事項" style="flex:1"><button id="redo">消して書き直す</button><button id="part">部位</button><button id="del">行を削除</button></div>
 <div id="cvbox"><canvas id="cv" width="1000" height="1000"></canvas></div>
 </div>
 
+<div id="plan" class="full">
+<div class="row"><button onclick="$('plan').className='full';render()">閉じる</button><button class="main" onclick="pf.click()">PDF図面を読込</button><input id="pf" type="file" accept="application/pdf" hidden>
+<button onclick="turn(-1)">◀</button><span id="pno"></span><button onclick="turn(1)">▶</button><button onclick="magnify(1/1.4)">－</button><button onclick="magnify(1.4)">＋</button>
+<b style="color:#e06c00">●電気</b><b style="color:#1459d9">●設備</b><b style="color:#d11a1a">●内装</b><b style="color:#12823b">●その他</b><span>指摘箇所を長押し</span></div>
+<div id="planwrap"><div id="stage"><canvas id="pc"></canvas><div id="pins"></div></div></div>
+</div>
+<div id="note" class="full">
+<div class="row" id="cats"></div>
+<input id="nb" placeholder="部位（部屋番号など）">
+<div class="row"><button onclick="mode(false)">キーボード入力</button><button onclick="mode(true)">手書き入力</button></div>
+<textarea id="nt" rows="3" placeholder="指摘内容"></textarea>
+<canvas id="mini" width="1000" height="300"></canvas>
+<div class="row" id="hw"><button onclick="ink=[];miniDraw()">手書きを消す</button><button onclick="miniRead()">文字に変換</button><span id="nm"></span></div>
+<div class="row"><button class="main" onclick="addNote()">リストに反映</button><button onclick="$('note').className='full'">キャンセル</button><button id="nd">削除</button></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 const TYPES=['中間','社内','設計監理者','施主','消防','建築'];
@@ -94,7 +124,7 @@ function layout(){
  const n=used(),pages=[[]];let i=0;
  const size=()=>pages.length>1?45:38,last=()=>pages[pages.length-1];
  while(i<n){
-  const r=S.rows[i]||{},lines=wrap(r.t||'');
+  const r=S.rows[i]||{},lines=wrap((r.pin?(i+1)+'. ':'')+(r.t||''));
   if(last().length&&((r.b&&last().length>=size()-3)||last().length+lines.length>size())){while(last().length<size())last().push({i,gap:true});pages.push([])}
   lines.forEach((t,j)=>last().push({i,t,cont:j>0}));i++;
   if(last().length>=size())pages.push([]);
@@ -104,6 +134,7 @@ function layout(){
 const X=[64,116.5,394.5,475.5,516.5,557];
 function render(){
  const box=$('pages');box.textContent='';
+ S.rows=S.rows.filter(filled);
  const plan=layout(),pages=plan.length,cells=[];
  for(let p=0;p<pages;p++){
   const g=el(box,'div',0,0,null,null,'page');g.style.left=g.style.top='';
@@ -142,14 +173,15 @@ function render(){
   for(let k=0;k<count;k++){
    const {i,gap,cont,t}=plan[p][k],r=(!gap&&S.rows[i])||{},y=y0+k*rh+.6;
    [['b',0],['t',1]].forEach(([f,c])=>{const e=el(g,'div',X[c]+.6,y,X[c+1]-X[c]-.6,rh-.6,'cell',(f==='t'?t:cont?'':r[f])||'');
-    e.onclick=()=>f==='b'&&!gap&&filled(S.rows[i])?openParts(i):openPad(i,gap);cells.push(e)});
+    if(r.pin&&CAT[r.pin.cat])e.style.color=CAT[r.pin.cat][1];
+    e.onclick=()=>gap||!S.rows[i]?openPad():f==='b'?openParts(i):openPad(i);cells.push(e)});
    [['co',2],['due',3],['done',4]].forEach(([f,c])=>{
     const e=input(g,X[c]+.6,y,X[c+1]-X[c]-.6,rh-.6,cont?'':r[f],v=>row(i)[f]=v,'cell');
-    if(gap||cont)e.disabled=true;
+    if(gap||cont||!S.rows[i])e.disabled=true;
     e.onchange=()=>{if(layout().length!==pages||plan[pages-1].at(-1).i<used())render()}});
   }
  }
- cells.forEach(e=>fit(e,9));zoom();save();
+ cells.forEach(e=>fit(e,9));planPages();zoom();save();
 }
 function zoom(){const z=Math.min(2,(innerWidth-12)/(595*4/3));document.querySelectorAll('.page').forEach(p=>p.style.zoom=z)}
 addEventListener('resize',zoom);
@@ -164,7 +196,7 @@ function openTypes(){
 
 function openParts(i){
  const d=$('types');d.textContent='';d.className='on';
- const pick=v=>{row(i).b=v;d.className='';render()};
+ const pick=v=>{row(i).b=v;d.className='';render();if($('pad').className==='on')draw()};
  const add=(label,fn,cls)=>{const b=document.createElement('button');b.textContent=label;b.className=cls||'';b.onclick=fn;d.appendChild(b)};
  [...new Set(S.rows.map(r=>r&&r.b).filter(Boolean))].forEach(v=>add(v,()=>pick(v)));
  add('空欄にする',()=>pick(''));
@@ -172,48 +204,64 @@ function openParts(i){
  add('決定',()=>inp.value.trim()?pick(inp.value.trim()):d.className='','main');
  d.onclick=e=>{if(e.target===d)d.className=''}}
 
-/* 手書き：1行=1項目、左の縦線より左=部位、右=指摘事項 */
+/* 手書き：入力済みは清書表示。空き行に書くと順に清書して追加する */
 const cv=$('cv'),ctx=cv.getContext('2d'),LH=100,DIV=200;
-let strokes=[],cur=null,at=0,editing=false,penAt=-1e9,busy=false,rewrite=false;
+const CAT={elec:['電気','#e06c00'],equip:['設備','#1459d9'],inner:['内装','#d11a1a'],other:['その他','#12823b']};
+let strokes=[],cur=null,penAt=-1e9,busy=false,first0=0,sel=-1,rewrite=false,timer=0,job=Promise.resolve();
 function draw(){
- const W=cv.width;ctx.clearRect(0,0,W,1000);ctx.lineWidth=2;ctx.strokeStyle='#bcd';
- for(let y=LH;y<1000;y+=LH){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
- if(!rewrite){ctx.strokeStyle='#d66';ctx.beginPath();ctx.moveTo(DIV,0);ctx.lineTo(DIV,1000);ctx.stroke();
- ctx.fillStyle='#bbb';ctx.font='20px sans-serif';ctx.fillText('部位',8,24);ctx.fillText('指摘事項（1行に1項目）',DIV+8,24)}else{ctx.fillStyle='#888';ctx.font='20px sans-serif';ctx.fillText('この項目の指摘事項だけを書き直す',8,24)}
- ctx.strokeStyle='#111';ctx.lineWidth=4;ctx.lineCap=ctx.lineJoin='round';
- strokes.forEach(s=>{ctx.beginPath();s.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));
-  if(s.length<2)ctx.lineTo(s[0][0]+1,s[0][1]);ctx.stroke()})}
-const pt=e=>{const r=cv.getBoundingClientRect();return[Math.round((e.clientX-r.left)*cv.width/r.width),Math.round((e.clientY-r.top)*1000/r.height),Math.round(e.timeStamp)]};
-/* 指・ペンの両方で書ける。ペン使用の直後1秒だけは、手のひらの接触を無視する */
-cv.onpointerdown=e=>{e.preventDefault();if(busy)return;
+ const W=cv.width;ctx.clearRect(0,0,W,1000);ctx.lineWidth=2;ctx.textBaseline='middle';
+ for(let k=0;k<10;k++){
+  const i=first0+k,r=S.rows[i],y=k*LH;
+  if(i===sel){ctx.fillStyle='#fff3c4';ctx.fillRect(0,y,W,LH)}
+  if(r&&!(rewrite&&i===sel)){ctx.font='34px '+getComputedStyle(document.body).fontFamily;
+   ctx.fillStyle='#222';ctx.fillText(r.b||'',14,y+56,DIV-24);
+   ctx.fillStyle=r.pin&&CAT[r.pin.cat]?CAT[r.pin.cat][1]:'#222';ctx.fillText(r.t||'',DIV+16,y+56,W-DIV-28)}
+  ctx.strokeStyle='#bcd';ctx.beginPath();ctx.moveTo(0,y+LH);ctx.lineTo(W,y+LH);ctx.stroke()}
+ ctx.strokeStyle='#d66';ctx.beginPath();ctx.moveTo(DIV,0);ctx.lineTo(DIV,1000);ctx.stroke();
+ ctx.fillStyle='#aaa';ctx.font='18px sans-serif';ctx.fillText('部位',6,12);ctx.fillText('指摘事項（1行に1項目）',DIV+8,12);
+ paint(ctx,strokes)}
+function paint(c,list){c.strokeStyle='#111';c.lineWidth=4;c.lineCap=c.lineJoin='round';
+ list.forEach(s=>{c.beginPath();s.forEach((p,i)=>i?c.lineTo(p[0],p[1]):c.moveTo(p[0],p[1]));
+  if(s.length<2)c.lineTo(s[0][0]+1,s[0][1]);c.stroke()})}
+const at=(el,e)=>{const r=el.getBoundingClientRect();return[Math.round((e.clientX-r.left)*el.width/r.width),Math.round((e.clientY-r.top)*el.height/r.height),Math.round(e.timeStamp)]};
+/* 指・ペンの両方で書ける。ペン使用直後1秒の接触は手のひらとして無視する */
+cv.onpointerdown=e=>{e.preventDefault();
  if(e.pointerType==='pen'){penAt=e.timeStamp;if(cur&&cur.type==='touch'){strokes.splice(strokes.indexOf(cur.s),1);cur=null}}
  else if(e.pointerType==='touch'&&e.timeStamp-penAt<1000)return;
- if(cur)return;cv.setPointerCapture(e.pointerId);cur={id:e.pointerId,type:e.pointerType,s:[pt(e)]};strokes.push(cur.s);draw()};
-cv.onpointermove=e=>{if(cur&&cur.id===e.pointerId){if(cur.type==='pen')penAt=e.timeStamp;cur.s.push(pt(e));draw()}};
-cv.onpointerup=cv.onpointercancel=e=>{if(cur&&cur.id===e.pointerId)cur=null};
+ if(cur)return;
+ const q=at(cv,e),i=first0+Math.floor(q[1]/LH);
+ if(rewrite){if(i!==sel)return}else if(S.rows[i]){select(i);return}else if(sel>=0)select(-1);
+ clearTimeout(timer);cv.setPointerCapture(e.pointerId);cur={id:e.pointerId,type:e.pointerType,s:[q]};strokes.push(cur.s);draw()};
+cv.onpointermove=e=>{if(cur&&cur.id===e.pointerId){if(cur.type==='pen')penAt=e.timeStamp;cur.s.push(at(cv,e));draw()}};
+cv.onpointerup=cv.onpointercancel=e=>{if(cur&&cur.id===e.pointerId){cur=null;clearTimeout(timer);timer=setTimeout(()=>flush(false),3000)}};
 ['touchstart','touchmove'].forEach(t=>cv.addEventListener(t,e=>e.preventDefault(),{passive:false}));
 
-function openPad(i,gap){
- at=i;rewrite=false;editing=!gap&&filled(S.rows[i]);strokes=[];$('msg').textContent='';
- $('edit').style.display=editing?'flex':'none';
- if(editing){$('et').value=S.rows[i].t||''}
- $('pad').className='on';sizePad();requestAnimationFrame(sizePad)}
+function select(i){sel=i;rewrite=false;const r=S.rows[i];
+ $('edit').style.display=r?'flex':'none';if(r)$('et').value=r.t||'';sizePad()}
+$('et').oninput=()=>{if(S.rows[sel]){S.rows[sel].t=$('et').value;save();draw()}};
+$('redo').onclick=()=>{if(sel<0)return;rewrite=true;strokes=[];$('msg').textContent='黄色の行に指摘事項を書いてください';draw()};
+$('part').onclick=()=>{if(sel>=0)openParts(sel)};
+$('del').onclick=()=>{if(sel<0||!confirm('この行を削除しますか？'))return;
+ const gone=S.rows.splice(sel,1)[0],next=S.rows[sel];if(gone.b&&next&&!next.b&&!gone.pin)next.b=gone.b;
+ save();select(-1)};
+function scrollPad(d){if(strokes.length)return;first0=Math.max(0,Math.min(S.rows.length,first0+d));select(-1)}
+function openPad(i){
+ S.rows=S.rows.filter(filled);strokes=[];$('msg').textContent='';
+ first0=i>=0?Math.max(0,i-4):Math.max(0,S.rows.length-5);
+ $('pad').className='on';select(i>=0?i:-1);requestAnimationFrame(sizePad)}
 /* 見えている範囲に手書き画面を合わせる（拡大中・回転時も切れない） */
 function sizePad(){
  if($('pad').className!=='on')return;
  const v=window.visualViewport;
  if(v)Object.assign($('pad').style,{left:v.offsetLeft+'px',top:v.offsetTop+'px',width:v.width+'px',height:v.height+'px'});
  const b=$('cvbox');if(!b.clientHeight)return;
- const used=Math.max(0,...strokes.flat().map(p=>p[0]+10));
- cv.width=Math.round(Math.max(1000*b.clientWidth/b.clientHeight,used));draw()}
+ cv.width=Math.round(Math.max(1000*b.clientWidth/b.clientHeight,...strokes.flat().map(p=>p[0]+10)));draw()}
 addEventListener('resize',sizePad);
 if(window.visualViewport)['resize','scroll'].forEach(t=>visualViewport.addEventListener(t,sizePad));
 document.addEventListener('gesturestart',e=>{if($('pad').className==='on')e.preventDefault()});
-function applyEdit(){if(editing){row(at).t=$('et').value}}
-function closePad(){if(busy)return;applyEdit();$('pad').className='';render()}
-$('redo').onclick=()=>{if(busy)return;editing=false;rewrite=true;strokes=[];$('edit').style.display='none';
- $('msg').textContent='指摘事項を書いてください（部位は変わりません）';sizePad()};
-$('del').onclick=()=>{if(!busy&&confirm('この行を削除しますか？')){const gone=S.rows.splice(at,1)[0],next=S.rows[at];if(gone&&gone.b&&filled(next)&&!next.b)next.b=gone.b;editing=false;closePad()}};
+function closePad(){
+ if(strokes.length&&!confirm('清書していない手書きを破棄して閉じますか？'))return;
+ clearTimeout(timer);strokes=[];$('pad').className='';render()}
 
 async function read(list,w){
  if(!list.length)return'';
@@ -223,27 +271,26 @@ async function read(list,w){
   body:JSON.stringify({options:'enable_pre_space',requests:[{writing_guide:{writing_area_width:w,writing_area_height:LH},ink,language:'ja'}]})});
  const j=await res.json();if(j[0]!=='SUCCESS')throw new Error(j[0]);
  return j[1][0][1][0]||''}
-
-async function recognize(){
- if(busy)return;
- if(!strokes.length){closePad();return}
- busy=true;$('go').disabled=true;$('msg').textContent='文字を認識中…';
- const lines=Array.from({length:10},()=>({b:[],t:[]}));
- strokes.forEach(s=>{const avg=k=>s.reduce((a,p)=>a+p[k],0)/s.length;
-  lines[Math.max(0,Math.min(9,Math.floor(avg(1)/LH)))][avg(0)<DIV?'b':'t'].push(s)});
+const avg=(s,k)=>s.reduce((a,p)=>a+p[k],0)/s.length;
+const byLine=list=>{const m=[];list.forEach(s=>(m[Math.max(0,Math.min(9,Math.floor(avg(s,1)/LH)))]||=[]).push(s));return m.filter(Boolean)};
+/* all=false は指摘事項側に書かれた行だけを清書する */
+const flush=all=>job=job.then(async()=>{
+ if(cur||!strokes.length)return;
+ const re=rewrite,target=S.rows[sel];
+ let lines=byLine(strokes);if(!all&&!re)lines=lines.filter(l=>l.some(s=>avg(s,0)>=DIV));
+ if(!lines.length)return;
+ $('msg').textContent='清書中…';
  try{
-  if(rewrite){
-   let text='';
-   for(let y=0;y<10;y++){const l=[...lines[y].b,...lines[y].t];if(l.length)text+=await read(l,cv.width)}
-   if(text)row(at).t=text;
-   busy=false;editing=false;closePad();$('go').disabled=false;return}
-  const got=await Promise.all(lines.filter(l=>l.b.length||l.t.length).map(async l=>({b:await read(l.b,DIV),t:await read(l.t,cv.width-DIV)})));
-  applyEdit();
-  let i=editing?at+1:at;
-  got.forEach(r=>{if(filled(S.rows[i]))S.rows.splice(i,0,r);else{row(i);S.rows[i]=r}i++});
-  busy=false;editing=false;closePad();
- }catch(e){$('msg').textContent='認識できませんでした。通信状態を確認して、もう一度「反映する」を押してください（手書きは残っています）';}
- busy=false;$('go').disabled=false}
+  if(re){let text='';for(const l of lines)text+=await read(l,cv.width);
+   if(text&&target)target.t=text;rewrite=false}
+  else for(const l of lines){
+   const got={b:await read(l.filter(s=>avg(s,0)<DIV),DIV),t:await read(l.filter(s=>avg(s,0)>=DIV),cv.width-DIV)};
+   if(filled(got))S.rows.push(got);strokes=strokes.filter(s=>!l.includes(s));save();draw()}
+  if(re){strokes=[];select(-1)}
+  if(!strokes.length&&S.rows.length-first0>6)first0=S.rows.length-5;
+  $('msg').textContent='';save();draw()
+ }catch(e){$('msg').textContent='認識できませんでした。通信状態を確認して「反映する」を押してください'}});
+async function commit(){clearTimeout(timer);await flush(true);if(!strokes.length)closePad()}
 
 const AKEY='kensa-api-key';
 const getKey=()=>{try{return localStorage.getItem(AKEY)||''}catch(e){return''}};
@@ -280,6 +327,125 @@ $('img').onchange=async e=>{
   $('status').textContent=count+'件を追加しました。内容を確認してください';
  }catch(err){$('status').textContent=`読み取れませんでした（${err.message}）。${count}件は追加済みです`}
  busy=false};
+/* 図面：長押しでカテゴリーと指摘内容を入力 */
+let doc=null,pg=1,mag=1,task=null,edit=null,ink=[],pen=null;
+function db(mode,fn){return new Promise((ok,ng)=>{const o=indexedDB.open('kensa-plan',1);
+ o.onupgradeneeded=()=>o.result.createObjectStore('f');o.onerror=ng;
+ o.onsuccess=()=>{const q=fn(o.result.transaction('f',mode).objectStore('f'));q.onsuccess=()=>ok(q.result);q.onerror=ng}})}
+let raw=null,images={},making=Promise.resolve();
+async function load(buf,hidden){
+ if(!window.pdfjsLib){alert('PDF表示の部品を読み込めません。通信状態を確認してください');return}
+ pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+ raw=buf.slice(0);images={};
+ try{doc=await pdfjsLib.getDocument({data:buf,isEvalSupported:false,cMapUrl:'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/',cMapPacked:true}).promise;pg=1;mag=1;if(!hidden)await show()}
+ catch(e){alert('このPDFは開けませんでした')}}
+async function openPlan(){$('plan').className='full on';
+ if(doc)return show();
+ try{const b=await db('readonly',s=>s.get('pdf'));if(b)await load(b)}catch(e){}}
+$('pf').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+ if(S.rows.some(r=>r.pin)&&!confirm('入力済みの指摘位置は、この図面の同じ位置に表示されます。読み込みますか？'))return;
+ const buf=await f.arrayBuffer();try{await db('readwrite',s=>s.put(buf.slice(0),'pdf'))}catch(x){}
+ await load(buf);planPages()};
+async function show(){
+ if(!doc)return;
+ const page=await doc.getPage(pg),one=page.getViewport({scale:1}),w=($('planwrap').clientWidth||800)*mag;
+ const k=Math.min(w/one.width*(devicePixelRatio||1),4000/Math.max(one.width,one.height)),v=page.getViewport({scale:k}),c=$('pc');
+ if(task){task.cancel();try{await task.promise}catch(e){}}
+ c.width=v.width;c.height=v.height;$('stage').style.width=w+'px';
+ task=page.render({canvasContext:c.getContext('2d'),viewport:v});
+ $('pno').textContent=pg+' / '+doc.numPages;pins();
+ try{await task.promise}catch(e){}}
+function turn(d){if(doc){pg=Math.max(1,Math.min(doc.numPages,pg+d));show()}}
+function magnify(k){if(doc){mag=Math.max(1,Math.min(5,mag*k));show()}}
+function pins(){const box=$('pins');box.textContent='';
+ S.rows.forEach((r,i)=>{const q=r.pin;if(!q||q.p!==pg||!CAT[q.cat])return;
+  const d=el(box,'div',0,0,null,null,'pin',i+1);
+  Object.assign(d.style,{left:q.x*100+'%',top:q.y*100+'%',background:CAT[q.cat][1]});
+  d.onpointerdown=e=>e.stopPropagation();d.onclick=()=>openNote(r,q)})}
+let hold=0,from=null;
+const stage=$('stage'),drop=()=>clearTimeout(hold);
+stage.onpointerdown=e=>{drop();if(!doc||!e.isPrimary)return;from=[e.clientX,e.clientY];
+ const r=$('pc').getBoundingClientRect(),q={p:pg,x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height};
+ hold=setTimeout(()=>openNote(null,q),550)};
+stage.onpointermove=e=>{if(from&&Math.hypot(e.clientX-from[0],e.clientY-from[1])>10)drop()};
+stage.onpointerup=stage.onpointercancel=drop;stage.oncontextmenu=e=>e.preventDefault();
+function openNote(r,q){
+ const last=[...S.rows].reverse().find(x=>x.b);
+ edit={r,q,cat:r?q.cat:null};ink=[];$('nm').textContent='';
+ $('nb').value=r?r.b||'':last?last.b:'';$('nt').value=r?r.t||'':'';$('nd').style.display=r?'':'none';
+ $('note').className='full on';cats();mode(false)}
+function cats(){const box=$('cats');box.textContent='';
+ Object.entries(CAT).forEach(([k,[name,color]])=>{const b=el(box,'button',0,0,null,null,'',(edit.cat===k?'✓ ':'')+name);
+  Object.assign(b.style,{background:color,color:'#fff',flex:'1',outline:edit.cat===k?'4px solid #000':''});
+  b.onclick=()=>{edit.cat=k;cats()}})}
+function mode(hand){$('mini').style.display=hand?'':'none';$('hw').style.display=hand?'':'none';miniDraw()}
+const mc=$('mini').getContext('2d');
+function miniDraw(){mc.clearRect(0,0,1000,300);mc.strokeStyle='#bcd';mc.lineWidth=2;
+ [100,200].forEach(y=>{mc.beginPath();mc.moveTo(0,y);mc.lineTo(1000,y);mc.stroke()});paint(mc,ink)}
+$('mini').onpointerdown=e=>{e.preventDefault();if(pen)return;$('mini').setPointerCapture(e.pointerId);pen={id:e.pointerId,s:[at($('mini'),e)]};ink.push(pen.s);miniDraw()};
+$('mini').onpointermove=e=>{if(pen&&pen.id===e.pointerId){pen.s.push(at($('mini'),e));miniDraw()}};
+$('mini').onpointerup=$('mini').onpointercancel=()=>pen=null;
+['touchstart','touchmove'].forEach(t=>$('mini').addEventListener(t,e=>e.preventDefault(),{passive:false}));
+async function miniRead(){
+ if(!ink.length)return true;$('nm').textContent='変換中…';
+ try{let t='';for(const l of byLine(ink))t+=await read(l,1000);$('nt').value+=t;ink=[];miniDraw();$('nm').textContent='';return true}
+ catch(e){$('nm').textContent='認識できませんでした。通信状態を確認してください';return false}}
+async function addNote(){
+ if(!edit.cat){alert('カテゴリーを選んでください');return}
+ if(!await miniRead())return;
+ const t=$('nt').value.replace(/\n/g,' ').trim();if(!t){alert('指摘内容を入力してください');return}
+ const data={b:$('nb').value.trim(),t,pin:{...edit.q,cat:edit.cat}};
+ if(edit.r)Object.assign(edit.r,data);else S.rows.push(data);
+ $('note').className='full';render();pins()}
+$('nd').onclick=()=>{if(edit.r&&confirm('この指摘を削除しますか？')){S.rows.splice(S.rows.indexOf(edit.r),1);$('note').className='full';render();pins()}};
+
+/* 印刷用：指摘のある図面ページを報告書の後ろに付ける（横長は90°回して用紙に合わせる） */
+function planPages(){making=making.then(async()=>{
+ const pinned=()=>S.rows.map((r,i)=>({...r.pin,n:i+1})).filter(q=>CAT[q.cat]);
+ if(!doc&&pinned().length){try{const b=await db('readonly',s=>s.get('pdf'));if(b)await load(b,true)}catch(e){}}
+ if(doc)for(const n of new Set(pinned().map(q=>q.p))){
+  if(images[n]||n>doc.numPages)continue;
+  const page=await doc.getPage(n),one=page.getViewport({scale:1}),turn=one.width>one.height;
+  const v=page.getViewport({scale:2000/Math.max(one.width,one.height),rotation:(page.rotate+(turn?90:0))%360}),c=document.createElement('canvas');
+  c.width=v.width;c.height=v.height;await page.render({canvasContext:c.getContext('2d'),viewport:v,intent:'print'}).promise;
+  images[n]={url:c.toDataURL('image/jpeg',.85),w:v.width,h:v.height,turn}}
+ const box=$('planpages');box.textContent='';const list=pinned();
+ [...new Set(list.map(q=>q.p))].sort((a,b)=>a-b).forEach(n=>{const m=images[n];if(!m)return;
+  const g=el(box,'div',0,0,null,null,'page');g.style.left=g.style.top='';
+  const k=Math.min(555/m.w,802/m.h),w=m.w*k,h=m.h*k,x=(595-w)/2,y=(842-h)/2;
+  el(g,'img',x,y,w,h).src=m.url;
+  list.filter(q=>q.p===n).forEach(q=>{const px=m.turn?1-q.y:q.x,py=m.turn?q.x:q.y;
+   const d=el(g,'div',x+px*w-7,y+py*h-7,14,14,'c',q.n);
+   Object.assign(d.style,{borderRadius:'50%',background:CAT[q.cat][1],color:'#fff'})})});
+ zoom()}).catch(()=>{})}
+
+/* 丸をタップすると内容が出る注釈付きの図面PDF */
+async function popupPDF(){
+ const list=S.rows.map((r,i)=>({r,n:i+1})).filter(o=>o.r.pin&&CAT[o.r.pin.cat]);
+ if(!list.length){alert('図面に記載した指摘がありません');return}
+ await making;
+ if(!doc||!window.PDFLib){alert('図面または出力用の部品を読み込めません。通信状態と図面を確認してください');return}
+ try{
+  const{PDFDocument,PDFHexString,StandardFonts,rgb,degrees}=PDFLib;
+  const out=await PDFDocument.load(raw.slice(0)),font=await out.embedFont(StandardFonts.HelveticaBold),text=t=>PDFHexString.fromText(t);
+  for(const{r,n}of list){
+   const q=r.pin;if(q.p>doc.numPages)continue;
+   const src=await doc.getPage(q.p),v=src.getViewport({scale:1}),page=out.getPage(q.p-1);
+   const R=Math.max(8,Math.max(v.width,v.height)/110),vx=q.x*v.width,vy=q.y*v.height,[x,y]=v.convertToPdfPoint(vx,vy);
+   const hex=CAT[q.cat][1],c=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255),size=R*1.1;
+   page.drawCircle({x,y,size:R,color:rgb(...c)});
+   const [tx,ty]=v.convertToPdfPoint(vx-font.widthOfTextAtSize(String(n),size)/2,vy+size*.35);
+   page.drawText(String(n),{x:tx,y:ty,size,font,color:rgb(1,1,1),rotate:degrees(v.rotation)});
+   const ctx=out.context,note=ctx.nextRef(),pop=ctx.nextRef();
+   ctx.assign(note,ctx.obj({Type:'Annot',Subtype:'Circle',Rect:[x-R,y-R,x+R,y+R],C:c,BS:{W:0},F:4,
+    T:text(`${n}. ${CAT[q.cat][0]}${r.b?'　部位 '+r.b:''}`),Contents:text(r.t||''),Popup:pop}));
+   ctx.assign(pop,ctx.obj({Type:'Annot',Subtype:'Popup',Rect:[x+R,y-90,x+R+200,y],Parent:note,Open:false}));
+   page.node.addAnnot(note);page.node.addAnnot(pop)}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([await out.save()],{type:'application/pdf'}));
+  a.download=['指摘図面',S.site,S.date].filter(Boolean).join('_').replace(/[\\/:*?"<>|]/g,'')+'.pdf';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+ }catch(e){alert('このPDFには書き込めませんでした（パスワードや編集制限がある可能性があります）')}}
+
 function saveJSON(){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,1)],{type:'application/json'}));
  a.download=['検査報告書',S.type,S.site,S.date].filter(Boolean).join('_').replace(/[\\/:*?"<>|]/g,'')+'.json';a.click();
