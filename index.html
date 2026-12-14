@@ -68,6 +68,7 @@ input::placeholder{color:transparent}input[type=date]{display:none}
 <button class="main" onclick="openPad(used())">✎ 手書きで追加</button>
 <button onclick="img.click()">手書き画像を読込</button>
 <input id="img" type="file" accept="image/*" multiple hidden>
+<button onclick="openPlans()">図面PDFを登録</button>
 <button class="main" onclick="openPlan()">図面に記載</button>
 <button onclick="openReg()">部位を登録</button>
 <button onclick="print()">PDF出力</button>
@@ -91,7 +92,7 @@ input::placeholder{color:transparent}input[type=date]{display:none}
 </div>
 
 <div id="plan" class="full">
-<div class="row"><button onclick="$('plan').className='full';render()">閉じる</button><button class="main" onclick="pf.click()">図面を追加</button><input id="pf" type="file" accept="application/pdf" multiple hidden><button id="pd">図面を削除</button>
+<div class="row"><button onclick="$('plan').className='full';render()">閉じる</button><button onclick="openPlans()">図面PDFを登録</button><input id="pf" type="file" accept="application/pdf" multiple hidden>
 <button onclick="turn(-1)">◀</button><span id="pno"></span><button onclick="turn(1)">▶</button><button onclick="magnify(1/1.4)">－</button><button onclick="magnify(1.4)">＋</button>
 <b style="color:#e06c00">●電気</b><b style="color:#1459d9">●設備</b><b style="color:#d11a1a">●内装</b><b style="color:#12823b">●その他</b><span>指摘箇所を長押し</span></div>
 <div id="planbody"><div id="thumbs"></div><div id="planwrap"><div id="stage"><canvas id="pc"></canvas><div id="pins"></div></div></div></div>
@@ -499,7 +500,9 @@ async function use(id,n=1){pid=id||null;pg=n;doc=null;shown++;mark();
  const e=await getDoc(pid);if(pid!==id)return;
  if(!e){alert('この端末に図面がありません。同じPDFを「図面を追加」で読み込んでください');return}
  doc=e.doc;pg=n;mag=1;await show()}
-async function openPlan(){$('plan').className='full on';await making;
+async function openPlan(){await making;
+ if(!S.plans.length){alert('先に「図面PDFを登録」でPDFを登録してください');openPlans();return}
+ $('plan').className='full on';
  thumbs();await use(S.plans.some(p=>p.id===pid)?pid:S.plans[0]?.id)}
 $('pf').onchange=async e=>{const files=[...e.target.files];e.target.value='';let last=null;
  for(const [n,f] of files.entries()){
@@ -509,12 +512,20 @@ $('pf').onchange=async e=>{const files=[...e.target.files];e.target.value='';let
   const id=old?old.id:'d'+Date.now()+n;docs[id]=got;
   try{await db('readwrite',s=>s.put(buf,id))}catch(x){alert('図面を端末に保存できませんでした。画面を閉じると再読込が必要です')}
   if(old)old.name=name;else S.plans.push({id,name});last=id}
- if(last){save();thumbs();await use(last);planPages()}};
-$('pd').onclick=async()=>{const p=S.plans.find(p=>p.id===pid);
+ if(last){save();planPages();if($('plan').className.includes('on'))thumbs();openPlans()}};
+/* 登録済みPDFの一覧（この現場）。追加・削除はここで行い、記載は「図面に記載」で選ぶ */
+function openPlans(){const make=sheet();
+ make('div',{textContent:'登録済みの図面PDF（'+S.plans.length+'件）。登録後、「図面に記載」で選んで指摘を記載します',style:'color:#fff;font-size:14px;padding:4px 8px;text-align:center'});
+ S.plans.forEach(p=>{make('button',{className:'plain',textContent:p.name,onclick:()=>{}});make('button',{textContent:'削除',onclick:()=>delPlan(p)})});
+ make('button',{className:'main',textContent:'＋ PDFを登録',onclick:()=>pf.click()});
+ if(S.plans.length)make('button',{className:'main',textContent:'登録した図面に記載する',onclick:()=>{shut();openPlan()}});
+ make('button',{textContent:'閉じる',onclick:shut})}
+async function delPlan(p){
  if(!p||!confirm('「'+p.name+'」を削除しますか？ 指摘はリストに残り、図面上の位置は消えます'))return;
  try{await db('readwrite',s=>s.delete(p.id))}catch(x){}
  delete docs[p.id];S.plans=S.plans.filter(x=>x!==p);S.rows.forEach(r=>{if(r.pin&&planOf(r.pin)===p.id)delete r.pin});
- render();thumbs();await use(S.plans[0]?.id)};
+ render();if($('plan').className.includes('on')){thumbs();await use(S.plans[0]?.id)}
+ openPlans()}
 let shown=0;
 /* 別のキャンバスに描き終えてから差し替える（拡大中に図面が白くならない） */
 async function show(){
