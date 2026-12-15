@@ -34,7 +34,7 @@ canvas{position:absolute;left:0;top:0;width:100%;height:100%;background:#fff;tou
 #msg{font-size:14px;color:#a40000;font-weight:bold}
 @page{size:A4;margin:0}
 @media print{body{background:#fff}#bar,#pad,#types,#status,#plan,#note{display:none!important}
-.page{zoom:1!important;margin:0;break-before:page;height:841pt}#pages>.page:first-child{break-before:auto}
+.page{transform:none!important;margin:0!important;break-before:page;height:841pt}#pages>.page:first-child{break-before:auto}
 input::placeholder{color:transparent}input[type=date]{display:none}
 *{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 .full{display:none;position:fixed;inset:0;background:#dde3e7}.full.on{display:flex;flex-direction:column}
@@ -72,6 +72,8 @@ input::placeholder{color:transparent}input[type=date]{display:none}
 #vbox button{display:block;width:100%;text-align:left;padding:10px;margin:0;border:0;border-bottom:1px solid #ddd;border-radius:0;background:#fff;color:#000;font-size:14px}
 @media print{#vbox{display:none}}
 @media screen{#pages,#pages *,#planpages,#planpages *{touch-action:pan-x pan-y}}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+@media screen{.page{flex:none}}
 </style></head><body>
 <div id="bar">
 <button class="main" onclick="openPad(used())">✎ 手書きで追加</button>
@@ -267,7 +269,13 @@ function render(){
  }
  cells.forEach(e=>fit(e,9));planPages();zoom();save();
 }
-function zoom(){const z=Math.min(2,(innerWidth-12)/(595*4/3))*uz;document.querySelectorAll('.page').forEach(p=>p.style.zoom=z)}
+function zoom(){const vw=document.documentElement.clientWidth,z=Math.min(2,(vw-12)/(595*4/3))*uz;
+ document.querySelectorAll('.page').forEach(p=>{const W=p.offsetWidth,H=p.offsetHeight;
+  Object.assign(p.style,{transformOrigin:'0 0',transform:'scale('+z+')',margin:'8px 0 '+((z-1)*H+8)+'px '+Math.max(0,(vw-W*z)/2)+'px'})})}
+/* 画面上の(x,y)が帳票のどこかを覚え、拡大後も同じ場所が指の下に来るようにする */
+function anchor(x,y){const all=[...document.querySelectorAll('.page')],p=all.find(e=>e.getBoundingClientRect().bottom>y)||all.at(-1);
+ if(!p)return null;const r=p.getBoundingClientRect();return{p,fx:(x-r.left)/r.width,fy:(y-r.top)/r.height}}
+function zoomAt(v,a,x,y){uz=Math.max(.5,Math.min(4,v));zoom();if(!a)return;const r=a.p.getBoundingClientRect();scrollBy({left:r.left+a.fx*r.width-x,top:r.top+a.fy*r.height-y,behavior:'instant'})}
 addEventListener('resize',zoom);
 
 function openTypes(){
@@ -890,7 +898,7 @@ function give(bytes,parts){
  make('button',{textContent:'閉じる',onclick:shut})}
 /* 画面の帳票をそのまま画像にしてA4のPDFにする */
 function snap(page){
- const old=page.style.zoom;page.style.zoom=1;
+ const old=page.style.transform;page.style.transform='none';
  const R=page.getBoundingClientRect(),k=1654/R.width,c=document.createElement('canvas'),x=c.getContext('2d');
  c.width=1654;c.height=Math.round(R.height*k);x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.scale(k,k);
  for(const e of page.querySelectorAll('*')){
@@ -904,7 +912,7 @@ function snap(page){
   const fs=parseFloat(st.fontSize),mid=/center/.test(st.justifyContent+st.textAlign),end=/end|right/.test(st.justifyContent+st.textAlign),lines=t.split('\n'),lh=fs*1.2,px=parseFloat(st.paddingLeft)||0;
   x.font=st.fontWeight+' '+fs+'px '+st.fontFamily;x.fillStyle=st.color;x.textBaseline='middle';x.textAlign=mid?'center':end?'right':'left';
   lines.forEach((l,i)=>x.fillText(l,mid?X+W/2:end?X+W-px:X+px,Y+H/2+(i-(lines.length-1)/2)*lh,W))}
- page.style.zoom=old;return c.toDataURL('image/jpeg',.92)}
+ page.style.transform=old;return c.toDataURL('image/jpeg',.92)}
 async function listPDF(){
  if(!window.PDFLib){alert('出力用の部品を読み込めません。通信状態を確認してください');return}
  try{document.activeElement.blur();await making;await document.fonts.ready;
@@ -919,11 +927,12 @@ async function listPDF(){
  }catch(e){console.error(e);alert('PDFを作れませんでした')}}
 /* 2本指で拡大縮小。その間と直後は入力欄が反応しないようにする */
 let uz=1,pz=null,blockUntil=0;
-function setZoom(v){uz=Math.max(.5,Math.min(4,v));zoom()}
+function setZoom(v){const x=innerWidth/2,y=innerHeight/2;zoomAt(v,anchor(x,y),x,y)}
+const mid2=t=>[(t[0].clientX+t[1].clientX)/2,(t[0].clientY+t[1].clientY)/2];
 const inList=e=>e.target.closest&&e.target.closest('#pages,#planpages');
 const span=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
-addEventListener('touchstart',e=>{if(!inList(e)||e.touches.length<2)return;e.preventDefault();pz={d:span(e.touches),z:uz};blockUntil=Infinity;document.activeElement.blur();vbox.hidden=true},{capture:true,passive:false});
-addEventListener('touchmove',e=>{if(!pz)return;e.preventDefault();if(e.touches.length>1)setZoom(pz.z*span(e.touches)/pz.d)},{capture:true,passive:false});
+addEventListener('touchstart',e=>{if(!inList(e)||e.touches.length<2)return;e.preventDefault();pz={d:span(e.touches),z:uz,a:anchor(...mid2(e.touches))};blockUntil=Infinity;document.activeElement.blur();vbox.hidden=true},{capture:true,passive:false});
+addEventListener('touchmove',e=>{if(!pz)return;e.preventDefault();if(e.touches.length>1)zoomAt(pz.z*span(e.touches)/pz.d,pz.a,...mid2(e.touches))},{capture:true,passive:false});
 ['touchend','touchcancel'].forEach(t=>addEventListener(t,e=>{if(blockUntil!==Infinity)return;e.preventDefault();if(!e.touches.length){pz=null;blockUntil=Date.now()+500}},{capture:true,passive:false}));
 ['click','mousedown','focusin'].forEach(t=>addEventListener(t,e=>{if(Date.now()<blockUntil&&inList(e)){e.preventDefault();e.stopPropagation();if(t==='focusin')e.target.blur()}},true));
 ['gesturestart','gesturechange'].forEach(t=>addEventListener(t,e=>{if(inList(e))e.preventDefault()},{passive:false}));
