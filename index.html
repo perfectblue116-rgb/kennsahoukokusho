@@ -71,6 +71,7 @@ input::placeholder{color:transparent}input[type=date]{display:none}
 #vbox{position:fixed;z-index:50;overflow:auto;background:#fff;border:1px solid #888;border-radius:6px;box-shadow:0 4px 14px #0004}
 #vbox button{display:block;width:100%;text-align:left;padding:10px;margin:0;border:0;border-bottom:1px solid #ddd;border-radius:0;background:#fff;color:#000;font-size:14px}
 @media print{#vbox{display:none}}
+@media screen{#pages,#pages *,#planpages,#planpages *{touch-action:pan-x pan-y}}
 </style></head><body>
 <div id="bar">
 <button class="main" onclick="openPad(used())">✎ 手書きで追加</button>
@@ -81,8 +82,9 @@ input::placeholder{color:transparent}input[type=date]{display:none}
 <button onclick="openPlans()">図面PDFを登録</button>
 <button class="main" onclick="openPlan()">図面に記載</button>
 <button onclick="openReg()">部位を登録</button>
-<button onclick="print()">PDF出力</button>
-<button onclick="popupPDF()">図面PDF（ポップアップ付）</button>
+<button onclick="listPDF()">PDF出力</button>
+<button onclick="setZoom(uz/1.25)">縮小 −</button><button onclick="setZoom(uz*1.25)">拡大 ＋</button><button onclick="setZoom(1)">全体表示</button>
+<button onclick="popupPDF()">PDF出力（ポップアップ付）</button>
 <button onclick="saveJSON()">JSON保存</button>
 <button onclick="file.click()">JSON読込</button>
 <button onclick="openSites()">現場一覧</button>
@@ -265,7 +267,7 @@ function render(){
  }
  cells.forEach(e=>fit(e,9));planPages();zoom();save();
 }
-function zoom(){const z=Math.min(2,(innerWidth-12)/(595*4/3));document.querySelectorAll('.page').forEach(p=>p.style.zoom=z)}
+function zoom(){const z=Math.min(2,(innerWidth-12)/(595*4/3))*uz;document.querySelectorAll('.page').forEach(p=>p.style.zoom=z)}
 addEventListener('resize',zoom);
 
 function openTypes(){
@@ -835,59 +837,96 @@ function callout(text,right,below){
  lines.forEach((l,i)=>x.fillText(l,PAD,top+3+LH0*i+LH0/2));
  return{url:c.toDataURL('image/png'),w,h,tip}}
 
+/* out の後ろに、丸をタップできる図面ページと吹き出しページを足す */
+async function addPlan(out,doc,raw,list){
+  const{PDFDocument,StandardFonts,rgb,degrees}=PDFLib;
+  const src=await PDFDocument.load(raw.slice(0)),font=await out.embedFont(StandardFonts.HelveticaBold),ctx=out.context;
+  const items=[],emb={};
+  for(const{r,n}of list){const q=r.pin;if(q.p>doc.numPages)continue;
+   const v=(await doc.getPage(q.p)).getViewport({scale:1}),mb=src.getPage(q.p-1).getMediaBox(),vx=q.x*v.width,vy=q.y*v.height,[x,y]=v.convertToPdfPoint(vx,vy);
+   items.push({r,n,q,v,mb,vx,vy,x:x-mb.x,y:y-mb.y,R:Math.max(8,Math.max(v.width,v.height)/110)})}
+  const nums=[...new Set(items.map(o=>o.q.p))].sort((a,b)=>a-b);
+  for(const p of nums)emb[p]=await out.embedPage(src.getPage(p-1));
+  const make=p=>{const sp=src.getPage(p-1),mb=sp.getMediaBox(),cb=sp.getCropBox(),page=out.addPage([mb.width,mb.height]);
+   page.drawPage(emb[p]);page.setCropBox(cb.x-mb.x,cb.y-mb.y,cb.width,cb.height);page.setRotation(sp.getRotation());
+   for(const{n,q,v,mb,vx,vy,x,y,R}of items.filter(o=>o.q.p===p)){
+    const hex=CAT[q.cat][1],c=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255),size=R*1.1;
+    page.drawCircle({x,y,size:R,color:rgb(...c),borderColor:rgb(1,1,1),borderWidth:R/8});
+    const[tx,ty]=v.convertToPdfPoint(vx-font.widthOfTextAtSize(String(n),size)/2,vy+size*.35);
+    page.drawText(String(n),{x:tx-mb.x,y:ty-mb.y,size,font,color:rgb(1,1,1),rotate:degrees(v.rotation)})}
+   return page};
+  const link=(page,rect,to)=>page.node.addAnnot(ctx.register(ctx.obj({Type:'Annot',Subtype:'Link',Rect:rect,Border:[0,0,0],F:4,Dest:[to.ref,'Fit']})));
+  const base={};for(const p of nums)base[p]=make(p);
+  for(const it of items){const{r,q,v,mb,vx,vy,R}=it,page=it.page=make(q.p),right=q.x>.6,below=q.y<.1;
+   const m=callout((roomPart(r)?'【'+roomPart(r)+'】':'')+(r.t||''),right,below),img=await out.embedPng(m.url);
+   const k=Math.max(v.width,v.height)/700,w=m.w*k,h=m.h*k;
+   const[ix,iy]=v.convertToPdfPoint(Math.max(0,Math.min(v.width-w,vx-m.tip*k)),below?vy+R+h:vy-R);
+   page.drawImage(img,{x:ix-mb.x,y:iy-mb.y,width:w,height:h,rotate:degrees(v.rotation)})}
+  const dots=(page,p)=>items.filter(o=>o.q.p===p).forEach(o=>link(page,[o.x-o.R*1.8,o.y-o.R*1.8,o.x+o.R*1.8,o.y+o.R*1.8],o.page));
+  for(const p of nums)dots(base[p],p);
+  /* 吹き出しページ：余白タップで戻る。丸は後に置いて優先させる */
+  for(const it of items){const{width,height}=it.page.getSize();link(it.page,[0,0,width,height],base[it.q.p]);dots(it.page,it.q.p)}
+}
+
 /* 丸をタップすると、図面を表示したまま吹き出しが出る図面PDF（もう一度タップで消える） */
-async function popupPDF(id){
- let list=S.rows.map((r,i)=>({r,n:i+1})).filter(o=>o.r.pin&&CAT[o.r.pin.cat]);
+async function popupPDF(){
+ const list=S.rows.map((r,i)=>({r,n:i+1})).filter(o=>o.r.pin&&CAT[o.r.pin.cat]);
  if(!list.length){alert('図面に記載した指摘がありません');return}
  await making;
- const ids=S.plans.map(p=>p.id).filter(x=>list.some(o=>planOf(o.r.pin)===x));
- if(!id&&ids.length>1){const make=sheet();ids.forEach(x=>make('button',{className:'plain',textContent:S.plans.find(p=>p.id===x).name,onclick:()=>{shut();popupPDF(x)}}));make('button',{textContent:'閉じる',onclick:shut});return}
- id=id||ids[0];list=list.filter(o=>planOf(o.r.pin)===id);
- const src0=id&&await getDoc(id);
- if(!src0||!window.PDFLib){alert('図面または出力用の部品を読み込めません。通信状態と図面を確認してください');return}
- const{doc,raw}=src0;
- try{
-  const{PDFDocument,PDFHexString,PDFName,PDFDict,PDFArray,PDFOperator,StandardFonts,rgb,degrees}=PDFLib;
-  const out=await PDFDocument.load(raw.slice(0)),font=await out.embedFont(StandardFonts.HelveticaBold),text=t=>PDFHexString.fromText(t);
-  const ctx=out.context,N=s=>PDFName.of(s);
-  const sub=(d,k,make)=>{let v=d.lookup(N(k));if(!v){v=make();d.set(N(k),v)}return v};
-  /* 吹き出し1個ごとに非表示レイヤーを作る（元の図面のレイヤーは残す） */
-  const ocp=sub(out.catalog,'OCProperties',()=>ctx.obj({}));
-  const ocgs=sub(ocp,'OCGs',()=>ctx.obj([])),view=sub(ocp,'D',()=>ctx.obj({})),off=sub(view,'OFF',()=>ctx.obj([]));
-  const items=[];
-  for(const{r,n}of list){
-   const q=r.pin;if(q.p>doc.numPages)continue;
-   const layer=ctx.register(ctx.obj({Type:'OCG',Name:text('指摘'+n)}));ocgs.push(layer);off.push(layer);
-   const src=await doc.getPage(q.p),v=src.getViewport({scale:1});
-   items.push({r,n,q,layer,v,page:out.getPage(q.p-1),R:Math.max(8,Math.max(v.width,v.height)/110),vx:q.x*v.width,vy:q.y*v.height})}
-  /* 先に丸をすべて描き、吹き出しはその上に重ねる */
-  for(const{n,q,v,page,R,vx,vy}of items){
-   const [x,y]=v.convertToPdfPoint(vx,vy),hex=CAT[q.cat][1],c=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255),size=R*1.1;
-   page.drawCircle({x,y,size:R,color:rgb(...c),borderColor:rgb(1,1,1),borderWidth:R/8});
-   const [tx,ty]=v.convertToPdfPoint(vx-font.widthOfTextAtSize(String(n),size)/2,vy+size*.35);
-   page.drawText(String(n),{x:tx,y:ty,size,font,color:rgb(1,1,1),rotate:degrees(v.rotation)})}
-  for(const it of items){
-   const{r,n,q,v,page,R,vx,vy,layer}=it,right=q.x>.6,below=q.y<.1;
-   const m=callout((roomPart(r)?'【'+roomPart(r)+'】':'')+(r.t||''),right,below),img=await out.embedPng(m.url);
-   const k=Math.max(v.width,v.height)/1000,w=m.w*k,h=m.h*k;
-   const left=Math.max(0,Math.min(v.width-w,vx-m.tip*k)),bottom=below?vy+R+h:vy-R;
-   const [ix,iy]=v.convertToPdfPoint(left,bottom);
-   const res=page.node.normalizedEntries().Resources,props=sub(res,'Properties',()=>ctx.obj({}));
-   props.set(N('Memo'+n),layer);
-   page.pushOperators(PDFOperator.of('BDC',[N('OC'),N('Memo'+n)]));
-   page.drawImage(img,{x:ix,y:iy,width:w,height:h,rotate:degrees(v.rotation)});
-   page.pushOperators(PDFOperator.of('EMC'))}
-  /* 丸の上の透明なボタン：他の吹き出しを閉じて、この番号を開閉する */
-  for(const it of items){
-   const{v,page,R,vx,vy,layer}=it,[x,y]=v.convertToPdfPoint(vx,vy);
-   const others=items.filter(o=>o!==it).map(o=>o.layer);
-   page.node.addAnnot(ctx.register(ctx.obj({Type:'Annot',Subtype:'Link',Rect:[x-R*1.3,y-R*1.3,x+R*1.3,y+R*1.3],Border:[0,0,0],F:4,
-    A:{Type:'Action',S:'SetOCGState',State:[...(others.length?[N('OFF'),...others]:[]),N('Toggle'),layer]}})))}
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([await out.save()],{type:'application/pdf'}));
-  a.download=['指摘図面',S.plans.find(p=>p.id===id).name,S.site,S.date].filter(Boolean).join('_').replace(/[\\/:*?"<>|]/g,'')+'.pdf';a.click();
-  setTimeout(()=>URL.revokeObjectURL(a.href),60000)
- }catch(e){console.error(e);alert('このPDFには書き込めませんでした（パスワードや編集制限がある可能性があります）')}}
+ if(!window.PDFLib){alert('出力用の部品を読み込めません。通信状態を確認してください');return}
+ try{const out=await PDFLib.PDFDocument.create(),lost=[];
+  for(const p of S.plans){const mine=list.filter(o=>planOf(o.r.pin)===p.id);if(!mine.length)continue;
+   const d=await getDoc(p.id);
+   try{if(!d)throw 0;await addPlan(out,d.doc,d.raw,mine)}catch(e){console.error(e);lost.push(p.name)}}
+  if(lost.length)alert('次の図面はPDFに入れられませんでした：'+lost.join('、'));
+  if(out.getPageCount())give(await out.save(),['指摘図面',S.site,S.date])
+ }catch(e){console.error(e);alert('PDFを作れませんでした')}}
 
+function give(bytes,parts){
+ const name=parts.filter(Boolean).join('_').replace(/[\\/:*?"<>|]/g,'')+'.pdf',file=new File([bytes],name,{type:'application/pdf'}),make=sheet();
+ make('div',{textContent:'PDFができました',style:'color:#fff;font-size:14px;text-align:center'});
+ if(navigator.canShare&&navigator.canShare({files:[file]}))make('button',{className:'main',textContent:'共有・“ファイル”に保存',onclick:()=>navigator.share({files:[file]}).catch(()=>{})});
+ make('button',{className:'main',textContent:'ダウンロード',onclick:()=>{const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}});
+ make('button',{textContent:'閉じる',onclick:shut})}
+/* 画面の帳票をそのまま画像にしてA4のPDFにする */
+function snap(page){
+ const old=page.style.zoom;page.style.zoom=1;
+ const R=page.getBoundingClientRect(),k=1654/R.width,c=document.createElement('canvas'),x=c.getContext('2d');
+ c.width=1654;c.height=Math.round(R.height*k);x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.scale(k,k);
+ for(const e of page.querySelectorAll('*')){
+  const st=getComputedStyle(e),r=e.getBoundingClientRect(),X=r.left-R.left,Y=r.top-R.top,W=r.width,H=r.height;
+  if(st.display==='none'||st.visibility==='hidden'||st.opacity==='0'||!W||!H)continue;
+  if(e.tagName==='IMG'){const n=e.naturalWidth,m=e.naturalHeight,f=st.objectFit==='contain'||e.classList.contains('ink')?Math.min(W/n,H/m):0;
+   if(n)x.drawImage(e,X,Y,f?n*f:W,f?m*f:H);continue}
+  if(st.backgroundColor!=='rgba(0, 0, 0, 0)'){x.fillStyle=st.backgroundColor;x.beginPath();x.roundRect?x.roundRect(X,Y,W,H,st.borderRadius==='50%'?W/2:0):x.rect(X,Y,W,H);x.fill()}
+  if(parseFloat(st.borderTopWidth)&&st.borderTopStyle!=='none'){x.strokeStyle=st.borderTopColor;x.lineWidth=parseFloat(st.borderTopWidth);x.strokeRect(X,Y,W,H)}
+  const t=e.tagName==='INPUT'?e.value:[...e.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join('');if(!t)continue;
+  const fs=parseFloat(st.fontSize),mid=/center/.test(st.justifyContent+st.textAlign),end=/end|right/.test(st.justifyContent+st.textAlign),lines=t.split('\n'),lh=fs*1.2,px=parseFloat(st.paddingLeft)||0;
+  x.font=st.fontWeight+' '+fs+'px '+st.fontFamily;x.fillStyle=st.color;x.textBaseline='middle';x.textAlign=mid?'center':end?'right':'left';
+  lines.forEach((l,i)=>x.fillText(l,mid?X+W/2:end?X+W-px:X+px,Y+H/2+(i-(lines.length-1)/2)*lh,W))}
+ page.style.zoom=old;return c.toDataURL('image/jpeg',.92)}
+async function listPDF(){
+ if(!window.PDFLib){alert('出力用の部品を読み込めません。通信状態を確認してください');return}
+ try{document.activeElement.blur();await making;await document.fonts.ready;
+  const out=await PDFLib.PDFDocument.create();
+  for(const p of document.querySelectorAll('#pages>.page')){const img=await out.embedJpg(snap(p));out.addPage([595.28,841.89]).drawImage(img,{x:0,y:0,width:595.28,height:841.89})}
+  const pinned=S.rows.map((r,i)=>({r,n:i+1})).filter(o=>o.r.pin&&CAT[o.r.pin.cat]),lost=[];
+  for(const p of S.plans){const list=pinned.filter(o=>planOf(o.r.pin)===p.id);if(!list.length)continue;
+   const d=await getDoc(p.id);
+   try{if(!d)throw 0;await addPlan(out,d.doc,d.raw,list)}catch(e){console.error(e);lost.push(p.name)}}
+  if(lost.length)alert('次の図面はPDFに入れられませんでした：'+lost.join('、'));
+  give(await out.save(),['指摘リスト',S.site,S.date])
+ }catch(e){console.error(e);alert('PDFを作れませんでした')}}
+/* 2本指で拡大縮小。その間と直後は入力欄が反応しないようにする */
+let uz=1,pz=null,blockUntil=0;
+function setZoom(v){uz=Math.max(.5,Math.min(4,v));zoom()}
+const inList=e=>e.target.closest&&e.target.closest('#pages,#planpages');
+const span=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
+addEventListener('touchstart',e=>{if(!inList(e)||e.touches.length<2)return;e.preventDefault();pz={d:span(e.touches),z:uz};blockUntil=Infinity;document.activeElement.blur();vbox.hidden=true},{capture:true,passive:false});
+addEventListener('touchmove',e=>{if(!pz)return;e.preventDefault();if(e.touches.length>1)setZoom(pz.z*span(e.touches)/pz.d)},{capture:true,passive:false});
+['touchend','touchcancel'].forEach(t=>addEventListener(t,e=>{if(blockUntil!==Infinity)return;e.preventDefault();if(!e.touches.length){pz=null;blockUntil=Date.now()+500}},{capture:true,passive:false}));
+['click','mousedown','focusin'].forEach(t=>addEventListener(t,e=>{if(Date.now()<blockUntil&&inList(e)){e.preventDefault();e.stopPropagation();if(t==='focusin')e.target.blur()}},true));
+['gesturestart','gesturechange'].forEach(t=>addEventListener(t,e=>{if(inList(e))e.preventDefault()},{passive:false}));
 /* 現場の切替・新規・削除 */
 function resetView(){for(const k in docs)delete docs[k];for(const k in small)delete small[k];images={};pid=null;doc=null;shown++;$('plan').className='full';$('note').className='full';$('pad').className='';}
 function switchTo(id){save();SITES.cur=id;S=load(id);saveIdx();resetView();shut();render();scrollTo(0,0)}
